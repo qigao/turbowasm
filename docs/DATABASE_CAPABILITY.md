@@ -659,9 +659,15 @@ wrapper or duplicate SQL execution engine. Select exactly one driver per
 provider/instance: SQLite canonical ID sqlite or MySQL canonical ID
 drivers/mysql. Both share typed request binding, bounded materialized
 result projection, CFlow serial worker, resource slots, transaction and
-checked cleanup logic. Both use the same released Orm::C / TurboDB v0.1.4
+checked cleanup logic. Both use the same released Orm::C / TurboDB v0.1.5
 SDKs; MySQL's driver implements CNet/Crypto transport and binary prepared
 parameters. Runtime remains independent of the database link interface.
+
+M3a requires the v0.1.5 SDK fix from TurboDB #229: BINARY/VARBINARY
+results retain byte semantics instead of being emitted as UTF-8 text.
+The release is qualified by TurboDB CI #13 (46168951719); the native
+MySQL interpreter/MIR tests and persistence oracle remain required
+for downstream acceptance.
 
 MySQL host aliases carry host, port, user, password, database, absolute CA
 path and expected server name. Require all fields except that an explicitly

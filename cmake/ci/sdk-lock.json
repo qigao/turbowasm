@@ -79,18 +79,18 @@
     },
     {
       "repo": "turbodb",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "root": "TURBODB_ROOT",
       "pkg": "TurboDB",
-      "producer": "45235859548",
+      "producer": "46168951719",
       "manifest": {
-        "name": "turbodb-0.1.4-manifest.json",
-        "url": "https://github.com/qigao/turbodb/releases/download/v0.1.4/turbodb-0.1.4-manifest.json",
-        "sha256": "06187558de9a1045b3f0084df41f6c0d7857ab94a18823bc52f484e53ab9d61f",
-        "size": 36195
+        "name": "turbodb-0.1.5-manifest.json",
+        "url": "https://github.com/qigao/turbodb/releases/download/v0.1.5/turbodb-0.1.5-manifest.json",
+        "sha256": "c93a671e4e1d7caa1a466058c7dc807414558ac3a2f6167ef15447448f8b28ef",
+        "size": 36266
       },
-      "source": "42f052a958ffac29e93b47cf63956fcb255762e3",
-      "release_id": 455819751
+      "source": "f4ddbf24f0a980ac8c5b5be10e41927795d818f1",
+      "release_id": 461932367
     }
   ],
   "profiles": {
@@ -133,9 +133,9 @@
           "profile": "linux-clang-x64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.4-linux-clang-x64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.4/turbodb-0.1.4-linux-clang-x64.tar",
-          "sha256": "eb32d3bab5ba43dbae32200fa43e700aa6a7abe7d5bc7c54ce335781b121ebb8",
+          "name": "turbodb-0.1.5-linux-clang-x64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.5/turbodb-0.1.5-linux-clang-x64.tar",
+          "sha256": "a8e62226ccef565225727a3a964b46181300c55d6b59df1b16ec9332a1f8f77b",
           "size": 5345280,
           "profile": "linux-clang-x64"
         }
@@ -180,9 +180,9 @@
           "profile": "linux-clang-arm64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.4-linux-clang-arm64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.4/turbodb-0.1.4-linux-clang-arm64.tar",
-          "sha256": "292ce5556ed1e999d25f6c44fda172846852d92970b8b8308956c80cdbf60a1c",
+          "name": "turbodb-0.1.5-linux-clang-arm64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.5/turbodb-0.1.5-linux-clang-arm64.tar",
+          "sha256": "d44b65fa8a887cf06609154c92d7ef7ce0112304326c86ef9da9ea1d9b43b426",
           "size": 4587520,
           "profile": "linux-clang-arm64"
         }
@@ -227,9 +227,9 @@
           "profile": "macos-clang-arm64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.4-macos-clang-arm64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.4/turbodb-0.1.4-macos-clang-arm64.tar",
-          "sha256": "7cda2e45abce6f458154c840c9d037108f01586f09525a26f762380356776014",
+          "name": "turbodb-0.1.5-macos-clang-arm64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.5/turbodb-0.1.5-macos-clang-arm64.tar",
+          "sha256": "57e5b60ea84bf3969cf1246afe477448f68a3f58478675cb4f7c1849762b59c1",
           "size": 3763712,
           "profile": "macos-clang-arm64"
         }
@@ -274,10 +274,10 @@
           "profile": "windows-llvm-mingw-x64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.4-windows-llvm-mingw-x64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.4/turbodb-0.1.4-windows-llvm-mingw-x64.tar",
-          "sha256": "5de7413cf0c55253b7fdb3999f9bcc359d45342effa8f424fe2eca97efd9bc34",
-          "size": 2995200,
+          "name": "turbodb-0.1.5-windows-llvm-mingw-x64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.5/turbodb-0.1.5-windows-llvm-mingw-x64.tar",
+          "sha256": "16437406dc4d34032f1d33708938637f36b2199524306db7f97208fb38aee7b7",
+          "size": 2995712,
           "profile": "windows-llvm-mingw-x64"
         }
       }
@@ -321,10 +321,10 @@
           "profile": "windows-llvm-mingw-arm64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.4-windows-llvm-mingw-arm64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.4/turbodb-0.1.4-windows-llvm-mingw-arm64.tar",
-          "sha256": "d431b8e796a6e857c87d02826589a86f502c57371c8059562d76d8e9e7f7169e",
-          "size": 2384384,
+          "name": "turbodb-0.1.5-windows-llvm-mingw-arm64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.5/turbodb-0.1.5-windows-llvm-mingw-arm64.tar",
+          "sha256": "e8ffdeb89aa178033c263553773bd221b9f19eb381c2980162ab288ee7374e95",
+          "size": 2385408,
           "profile": "windows-llvm-mingw-arm64"
         }
       }
@@ -368,9 +368,9 @@
           "profile": "android-x64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.4-android-x64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.4/turbodb-0.1.4-android-x64.tar",
-          "sha256": "d951f9cc3a0a256b3b690e8eba643875199d074df899f2d0f6661060048968ad",
+          "name": "turbodb-0.1.5-android-x64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.5/turbodb-0.1.5-android-x64.tar",
+          "sha256": "4946a2ca90591784e05a146fb2f1b8448e35207450a7594cc8458b3828cdb79e",
           "size": 11089920,
           "profile": "android-x64"
         }
@@ -415,9 +415,9 @@
           "profile": "android-arm64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.4-android-arm64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.4/turbodb-0.1.4-android-arm64.tar",
-          "sha256": "1b75b15466c028ed99402cc09c3bb57e74b17afc4561b316508fc13037c55c9d",
+          "name": "turbodb-0.1.5-android-arm64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.5/turbodb-0.1.5-android-arm64.tar",
+          "sha256": "e73141a7e6f6e6c908658bb6d9df34bc27656fecde8b9e804ee778cc6e5db470",
           "size": 10649600,
           "profile": "android-arm64"
         }
