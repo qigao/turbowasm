@@ -44,6 +44,10 @@ static const uint8_t row[]={1,0,0,0,1,0,0,0,3,0,0,0,
 static const uint8_t eof[]={0,0,0,0,1,0,0,0};
 static const uint8_t affected[]={1,0,0,0,0,0,0,0};
 
+typedef enum commit_gate {
+    GATE_NONE, GATE_BEFORE_COMMIT, GATE_AFTER_COMMIT
+} commit_gate;
+
 typedef struct fixture {
     tw_db_orm provider;
     tw_db_worker worker;
@@ -52,7 +56,69 @@ typedef struct fixture {
     turbowasm_linker linker;
     turbowasm_instance instance;
     wake_signal wake;
+    sync_mutex_t gate_mutex;
+    sync_cond_t gate_cond;
+    commit_gate gate;
+    bool gate_entered, gate_released;
+    unsigned native_writes;
 } fixture;
+
+/* Test-only barrier at the real ORM boundary, not a replacement provider.
+ * It never changes a receipt or touches a native session from the WASM owner. */
+static void arm_commit_gate(fixture *f,commit_gate stage) {
+    sync_mutex_lock(&f->gate_mutex);
+    assert(f->gate==GATE_NONE&&!f->gate_entered&&!f->gate_released);
+    f->gate=stage;
+    sync_mutex_unlock(&f->gate_mutex);
+}
+
+static void wait_commit_gate(fixture *f) {
+    const uint64_t deadline=hrtime()+UINT64_C(10000000000);
+    sync_mutex_lock(&f->gate_mutex);
+    while(!f->gate_entered) {
+        uint64_t now=hrtime();
+        assert(now<deadline);
+        assert(sync_cond_timedwait(&f->gate_cond,&f->gate_mutex,deadline-now)==SALTS_OK);
+    }
+    sync_mutex_unlock(&f->gate_mutex);
+}
+
+static void release_commit_gate(fixture *f) {
+    sync_mutex_lock(&f->gate_mutex);
+    assert(f->gate_entered&&!f->gate_released);
+    f->gate_released=true;
+    sync_cond_signal(&f->gate_cond);
+    sync_mutex_unlock(&f->gate_mutex);
+}
+
+static void pause_commit(fixture *f,commit_gate stage) {
+    sync_mutex_lock(&f->gate_mutex);
+    if(f->gate==stage) {
+        const uint64_t deadline=hrtime()+UINT64_C(10000000000);
+        f->gate_entered=true;
+        sync_cond_signal(&f->gate_cond);
+        while(!f->gate_released) {
+            uint64_t now=hrtime();
+            assert(now<deadline);
+            assert(sync_cond_timedwait(&f->gate_cond,&f->gate_mutex,deadline-now)==SALTS_OK);
+        }
+        f->gate=GATE_NONE;
+        f->gate_entered=false;
+        f->gate_released=false;
+    }
+    sync_mutex_unlock(&f->gate_mutex);
+}
+
+static tw_db_worker_result execute(void *context,const tw_db_worker_call *call,
+    uint8_t *bytes,size_t capacity) {
+    fixture *f=context;
+    const tw_db_opcode op=call->work.request.opcode;
+    if(op==TW_DB_COMMIT)pause_commit(f,GATE_BEFORE_COMMIT);
+    if(op==TW_DB_EXECUTE)++f->native_writes;
+    tw_db_worker_result out=tw_db_orm_execute(&f->provider,call,bytes,capacity);
+    if(op==TW_DB_COMMIT)pause_commit(f,GATE_AFTER_COMMIT);
+    return out;
+}
 
 static const char *required(const char *name) {
     const char *value=getenv(name);
@@ -106,6 +172,63 @@ static void verify(fixture *f,uint64_t owner,uint8_t id,bool exists) {
     close_ok(f,query(f,owner,id,exists),TW_DB_CLOSE);
 }
 
+static uint64_t qualify_commit_cancellation(fixture *f,uint64_t sql,uint64_t ro) {
+    /* Worker already entered its callback, but native COMMIT has not started.
+       Provider pre-entry cancellation must leave the live transaction usable. */
+    uint64_t tx=begin(f,sql);
+    command(f,tx,14);
+    arm_commit_gate(f,GATE_BEFORE_COMMIT);
+    uint64_t commit=submit(&f->instance,TW_DB_COMMIT,tx,NULL,0,TW_DB_OK);
+    wait_commit_gate(f);
+    single(&f->instance,CANCEL,commit,TW_DB_OK);
+    single(&f->instance,CANCEL,commit,TW_DB_OK);
+    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    release_commit_gate(f);
+    settle(&f->bridge,&f->worker,&f->wake,&f->instance,commit);
+    receipt(&f->instance,commit,TW_DB_CANCELLED_NO_EFFECT,0);
+    single(&f->instance,DROP,commit,TW_DB_OK);
+    verify(f,tx,14,true);
+    verify(f,ro,14,false);
+    close_ok(f,tx,TW_DB_ROLLBACK);
+    verify(f,ro,14,false);
+
+    /* Native COMMIT returns before its mailbox publication. Hold that
+       receipt, enqueue an independent write, then cancel both operations.
+       A known committed result cannot be rewritten as a no-effect cancel. */
+    close_ok(f,ro,TW_DB_CLOSE);
+    uint64_t other=open_alias(f,mysql_alias,sizeof mysql_alias);
+    tx=begin(f,sql);
+    command(f,tx,15);
+    arm_commit_gate(f,GATE_AFTER_COMMIT);
+    commit=submit(&f->instance,TW_DB_COMMIT,tx,NULL,0,TW_DB_OK);
+    wait_commit_gate(f);
+    unsigned before=f->native_writes;
+    uint8_t request[sizeof put];memcpy(request,put,sizeof put);request[21]=16;
+    uint64_t queued=submit(&f->instance,TW_DB_EXECUTE,other,request,sizeof request,TW_DB_OK);
+    assert(queued&&queued!=commit);
+    single(&f->instance,CANCEL,queued,TW_DB_OK);
+    single(&f->instance,CANCEL,commit,TW_DB_OK);
+    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    release_commit_gate(f);
+    settle(&f->bridge,&f->worker,&f->wake,&f->instance,commit);
+    receipt(&f->instance,commit,TW_DB_SUCCESS,0);
+    single(&f->instance,DROP,commit,TW_DB_OK);
+    settle(&f->bridge,&f->worker,&f->wake,&f->instance,queued);
+    receipt(&f->instance,queued,TW_DB_CANCELLED_NO_EFFECT,0);
+    single(&f->instance,DROP,queued,TW_DB_OK);
+    assert(f->native_writes==before);
+    assert(submit(&f->instance,TW_DB_COMMIT,tx,NULL,0,TW_DB_INVALID_HANDLE)==0);
+
+    /* Cancelled queued work did not quarantine the independent connection. */
+    command(f,other,17);
+    close_ok(f,other,TW_DB_CLOSE);
+    ro=open_alias(f,readonly_alias,sizeof readonly_alias);
+    verify(f,ro,15,true);
+    verify(f,ro,16,false);
+    verify(f,ro,17,true);
+    return ro;
+}
+
 int main(void) {
     const char *root=required("TURBODB_ROOT");
     char driver[4096];
@@ -134,6 +257,7 @@ int main(void) {
     const tw_db_orm_config config={TW_DB_ORM_MYSQL,driver,native,3,2,1,1,16384,
         4000,8,4096,4096,65536};
     fixture f={0};
+    sync_mutex_init(&f.gate_mutex);sync_cond_init(&f.gate_cond);
     /* An incomplete or downgraded host TLS config is rejected before load. */
     native[0].source.mysql.ca_file=NULL;
     assert(tw_db_orm_init(&f.provider,&policy,&config)==TW_DB_INVALID_REQUEST&&!f.provider.impl);
@@ -141,7 +265,7 @@ int main(void) {
     assert(tw_db_orm_init(&f.provider,&policy,&config)==TW_DB_OK);
     tw_db_dispatch dispatch={0};
     const tw_db_worker_config worker_config={4,128,16384,UINT64_C(30000000000),
-        tw_db_orm_execute,&f.provider};
+        execute,&f};
     assert(tw_db_worker_init(&f.worker,&f.bridge,&worker_config,&dispatch)==TW_DB_OK);
     assert(tw_db_bridge_init(&f.bridge,&policy,&cap,&dispatch)==TW_DB_OK);
     assert(turbowasm_module_load_borrowed(&f.module,database_bridge_bytes,
@@ -182,6 +306,7 @@ int main(void) {
 
     tx=begin(&f,sql);command(&f,tx,12);close_ok(&f,tx,TW_DB_ROLLBACK);
     verify(&f,ro,12,false);
+    ro=qualify_commit_cancellation(&f,sql,ro);
     /* A server duplicate-key error cannot be replayed as successful work. */
     op=issue(&f,TW_DB_EXECUTE,sql,put,sizeof put);
     receipt(&f.instance,op,TW_DB_OUTCOME_UNKNOWN,0);single(&f.instance,DROP,op,TW_DB_OK);
@@ -218,5 +343,6 @@ int main(void) {
     assert(tw_db_bridge_destroy(&f.bridge)==TW_DB_OK);
     assert(tw_db_orm_destroy(&f.provider)==TW_DB_OK);
     sync_cond_destroy(&f.wake.cond);sync_mutex_destroy(&f.wake.mutex);
+    sync_cond_destroy(&f.gate_cond);sync_mutex_destroy(&f.gate_mutex);
     return 0;
 }
