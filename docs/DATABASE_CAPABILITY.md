@@ -707,3 +707,33 @@ qualification and compile the common native SQL provider; Android
 cross-builds it. The runner controls the installed server patch version;
 the TurboDB SDK is still digest-pinned. No cross-platform MySQL live
 qualification or lost-COMMIT fault injection is claimed by this slice.
+
+## 16. M3b.1 real MySQL cancellation boundary qualification (#443)
+
+M3a selected blocking native ORM on the existing CFlow serial worker. The
+worker observes cancellation/deadlines before entry; after entry, only
+actual provider evidence may determine the receipt. Do not reinterpret
+a successful commit as no-effect merely because the guest cancelled while
+the receipt was in flight.
+
+Extend the existing interpreter and MIR MySQL live tests, using test-local
+condition-variable barriers around the real ORM provider callback (not
+mocked receipts, native driver changes, or a separate scheduler). Cancel
+COMMIT before native entry, after the worker has entered its callback:
+expect CANCELLED_NO_EFFECT, transaction-local visibility, independent
+reader invisibility, explicit rollback, and no persisted row. Then hold a
+successful native COMMIT receipt before mailbox publication, enqueue a
+write on a separate logical writer, and cancel both. Expect the real
+COMMIT success, invalidation of the consumed transaction, no native
+EXECUTE entry for the cancelled queued write, and continued usability of
+the other writer. Require an independent SQL oracle for committed row
+IDs 7, 11, 15, 17 and absence of every rolled-back, cancelled or abandoned
+row, including IDs 14 and 16. Keep TLS, released SDK v0.1.5, worker and
+resource budgets, and seven existing CI profiles unchanged.
+
+This slice is cancellation timing/receipt and native cleanup qualification,
+not lost-COMMIT acknowledgement fault injection. The upstream
+MYSQL_ENABLE_FAULT_INJECTION drop-COMMIT-ack hook is test-build-only,
+not available from the released production driver. M3b subsequent gates
+must prove real native timeout, transport loss/COMMIT_UNKNOWN, checked
+cleanup and no replay; native asynchronous query progress is also open.
