@@ -1,4 +1,6 @@
 #include "database_native.h"
+#include "database_orm.h"
+#include "database_redis.h"
 #include "database_policy.h"
 #include "runtime_alloc.h"
 #include <stdlib.h>

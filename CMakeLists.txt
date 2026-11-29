@@ -116,11 +116,17 @@ else()
   target_compile_options(turbowasm_database_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# Native database dispatch stays private and outside Runtime.
+# Provider-neutral asynchronous worker; outside Runtime.
 add_library(turbowasm_database_worker STATIC wasm/src/database_worker.c)
-target_compile_features(turbowasm_database_worker PRIVATE c_std_11)
+add_library(TurboWasm::DatabaseWorker ALIAS turbowasm_database_worker)
+set_target_properties(turbowasm_database_worker PROPERTIES
+  EXPORT_NAME DatabaseWorker
+  POSITION_INDEPENDENT_CODE ON)
+target_compile_features(turbowasm_database_worker PUBLIC c_std_11)
 target_include_directories(turbowasm_database_worker PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
-target_link_libraries(turbowasm_database_worker PRIVATE TurboWasm::Database TurboWasm::Runtime CMeta::CFlow Salts::Core)
+target_link_libraries(turbowasm_database_worker
+  PUBLIC TurboWasm::Database CMeta::CFlow
+  PRIVATE Salts::Core)
 if(MSVC)
   target_compile_options(turbowasm_database_worker PRIVATE /W4)
 else()
@@ -133,9 +139,15 @@ add_library(turbowasm_database_native STATIC
   wasm/src/database_orm.c
   wasm/src/database_sql_result.c
   wasm/src/database_redis.c)
-target_compile_features(turbowasm_database_native PRIVATE c_std_11)
+add_library(TurboWasm::DatabaseNative ALIAS turbowasm_database_native)
+set_target_properties(turbowasm_database_native PROPERTIES
+  EXPORT_NAME DatabaseNative
+  POSITION_INDEPENDENT_CODE ON)
+target_compile_features(turbowasm_database_native PUBLIC c_std_11)
 target_include_directories(turbowasm_database_native PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
-target_link_libraries(turbowasm_database_native PRIVATE turbowasm_database_worker TurboWasm::Database TurboWasm::Runtime Orm::C TurboDB::Redis CMeta::CFlow Salts::Core)
+target_link_libraries(turbowasm_database_native
+  PUBLIC TurboWasm::DatabaseWorker
+  PRIVATE Orm::C TurboDB::Redis Salts::Core)
 if(MSVC)
   target_compile_options(turbowasm_database_native PRIVATE /W4)
 else()
@@ -732,7 +744,7 @@ if(TURBOWASM_BUILD_CONFORMANCE_RUNNER)
 endif()
 
 install(
-  TARGETS turbowasm turbowasm_database_core
+  TARGETS turbowasm turbowasm_database_core turbowasm_database_worker
   EXPORT TurboWasmTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -845,6 +857,17 @@ configure_package_config_file(
 install(
   FILES
     "${CMAKE_CURRENT_BINARY_DIR}/TurboWasmConfig.cmake"
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TurboWasm")
+
+install(
+  TARGETS turbowasm_database_native
+  EXPORT TurboWasmDatabaseNativeTargets
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+
+install(
+  EXPORT TurboWasmDatabaseNativeTargets
+  FILE TurboWasmDatabaseNativeTargets.cmake
+  NAMESPACE TurboWasm::
   DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TurboWasm")
 
 install(

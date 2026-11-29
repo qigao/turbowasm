@@ -1,7 +1,7 @@
 #ifndef TURBOWASM_DATABASE_GUEST_TEST_H
 #define TURBOWASM_DATABASE_GUEST_TEST_H
 
-#include "database_orm.h"
+#include "database_native.h"
 #include "fixtures/database_bridge.h"
 #include <core/clock.h>
 #include <threads/threads.h>

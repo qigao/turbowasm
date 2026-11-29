@@ -5,6 +5,10 @@
 #include <cflow/event.h>
 #include <cflow/scheduler.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct tw_db_worker { void *impl; } tw_db_worker;
 
 typedef enum tw_db_worker_phase {
@@ -38,7 +42,8 @@ typedef struct tw_db_worker_step {
 } tw_db_worker_step;
 
 static inline tw_db_worker_step tw_db_worker_done(tw_db_worker_result result) {
-    return (tw_db_worker_step){.kind=TW_DB_WORKER_DONE,.result=result};
+    tw_db_worker_step step = {TW_DB_WORKER_DONE, result, {NULL, NULL}};
+    return step;
 }
 
 /* One provider lifecycle, on the dedicated database owner outside callbacks.
@@ -67,7 +72,7 @@ typedef struct tw_db_worker_config {
     void *context;
 } tw_db_worker_config;
 
-/* Private composition. Initialize on the WASM owner before bridge init.
+/* Host composition. Initialize on the WASM owner before bridge init.
  * The bridge handle's address and provider context must remain stable until
  * all work and native resources drain. Use at least the bridge's operation
  * capacity and at most its result-byte limit. host_bytes bounds the worker's
@@ -96,4 +101,8 @@ tw_db_status tw_db_worker_progress(tw_db_worker *worker);
  * Executor on that thread) before freeing any mailbox/callback state.
  * The control-plane join is not a guest import. */
 tw_db_status tw_db_worker_destroy(tw_db_worker *worker);
+#ifdef __cplusplus
+}
+#endif
+
 #endif
