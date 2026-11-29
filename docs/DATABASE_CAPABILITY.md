@@ -876,3 +876,23 @@ from the Wasm execution owner. No private scheduler, virtual test clock,
 parallel public guest API, automatic retry, or synchronous fallback. Once
 qualified, migrate the selected nontransactional MySQL QUERY path directly;
 transaction control retains its distinct serialized ownership contract.
+
+## 21. M3c.5 matched production owner SDK cutover (#443)
+
+CMeta 0.1.12 publishes the monotonic delayed owner Scheduler
+(qigao/cmeta#1362/#1363, producer CI #135). SaltsUtils 0.1.11 was rebuilt
+against the same CMeta source (qigao/salts-utils#760, CI #1045).
+TurboDB 0.1.8 replaces the virtual clock in the existing real dynamic
+MySQL TLS E2E with the published production owner Scheduler
+(qigao/turbodb#238, CI #26: 87 ordinary CTests and the real MySQL test,
+4.71 s). CHttp 0.1.8 qualifies the same dependency composition
+(qigao/chttp#313, CI #130: 124 Linux CTests).
+
+The four official releases have matching source trees with their
+successful producer runs, seven matching production SDK profiles and
+release manifest/checksum assets. The lock records the canonical asset
+URLs, sizes and SHA-256 digests from release metadata. The existing
+restore verifies the actual downloaded bytes. Base 0.1.11, cache 0.1.9
+and CNet 0.1.22 remain unchanged. This cutover requalifies existing
+Wasm execution and MySQL regressions without changing production SQL
+execution yet. Android cross-build does not establish device behavior.
