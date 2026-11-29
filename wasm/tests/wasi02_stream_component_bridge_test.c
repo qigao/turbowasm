@@ -275,9 +275,11 @@ static void test_stream_and_poll_nominal_routing(void) {
     turbowasm_wasi02_value_destroy(&subscribe_result);
 
     /*
-     * Pollable is nominally foreign to Streams and must fall through to the
-     * Poll capability set.
+     * Pollable is nominally foreign to Streams; the router must select
+     * Poll before attempting a resource conversion.
      */
+    assert(!stream_imports.resource_claim(stream_imports.context,UINT64_C(0x202)));
+    assert(poll_imports.resource_claim(poll_imports.context,UINT64_C(0x202)));
     assert(stream_imports.resource_lift(
                stream_imports.context,
                &graph,

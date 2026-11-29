@@ -18,6 +18,8 @@ typedef struct import_probe {
     uint32_t drop_calls;
     uint64_t drop_identity;
     uint32_t drop_handle;
+    uint32_t resource_rejections;
+    turbowasm_status resource_status;
 } import_probe;
 
 static bool name_is(
@@ -83,6 +85,11 @@ static turbowasm_status probe_invoke(
     return TURBOWASM_OK;
 }
 
+static bool probe_resource_claim(void *context,uint64_t identity) {
+    import_probe *probe = context;
+    return probe->resource_owner && identity == UINT64_C(0x1234);
+}
+
 static turbowasm_status probe_resource_lower(
     void *context,
     const turbowasm_component_type_graph *graph,
@@ -95,12 +102,15 @@ static turbowasm_status probe_resource_lower(
     (void)type;
     (void)value;
 
-    if (probe == NULL || !probe->resource_owner)
+    if (!probe->resource_owner) {
+        ++probe->resource_rejections;
         return TURBOWASM_TYPE_MISMATCH;
+    }
     if (out_handle == NULL)
         return TURBOWASM_INVALID_ARGUMENT;
 
     ++probe->lower_calls;
+    if (probe->resource_status != TURBOWASM_OK) return probe->resource_status;
     *out_handle = 77u;
     return TURBOWASM_OK;
 }
@@ -116,15 +126,19 @@ static turbowasm_status probe_resource_lift(
     (void)graph;
     (void)type;
 
-    if (probe == NULL || !probe->resource_owner)
+    if (!probe->resource_owner) {
+        ++probe->resource_rejections;
         return TURBOWASM_TYPE_MISMATCH;
+    }
     if (out == NULL)
         return TURBOWASM_INVALID_ARGUMENT;
 
     ++probe->lift_calls;
+    if (probe->resource_status != TURBOWASM_OK) return probe->resource_status;
     memset(out, 0, sizeof(*out));
-    out->kind = TURBOWASM_COMPONENT_TYPE_U32;
-    out->as.u32 = handle;
+    out->kind = TURBOWASM_COMPONENT_TYPE_OWN;
+    out->as.resource_rep.kind = TURBOWASM_VALUE_I32;
+    out->as.resource_rep.as.i32 = (int32_t)handle;
     return TURBOWASM_OK;
 }
 
@@ -134,10 +148,13 @@ static turbowasm_status probe_resource_drop(
     uint32_t handle) {
     import_probe *probe = (import_probe *)context;
 
-    if (probe == NULL || !probe->resource_owner)
+    if (!probe->resource_owner) {
+        ++probe->resource_rejections;
         return TURBOWASM_TYPE_MISMATCH;
+    }
 
     ++probe->drop_calls;
+    if (probe->resource_status != TURBOWASM_OK) return probe->resource_status;
     probe->drop_identity = resource_identity;
     probe->drop_handle = handle;
     return TURBOWASM_OK;
@@ -207,6 +224,7 @@ static turbowasm_component_exec_imports make_imports(
     imports.resource_lower = probe_resource_lower;
     imports.resource_lift = probe_resource_lift;
     imports.resource_drop = probe_resource_drop;
+    imports.resource_claim = probe_resource_claim;
     return imports;
 }
 
@@ -218,7 +236,8 @@ static void test_disjoint_sets_route_one_import(void) {
     turbowasm_component_exec_imports sets[2];
     turbowasm_component_value result = {0};
     turbowasm_component_value resource_value = {0};
-    turbowasm_component_type_ref resource_type = {0};
+    turbowasm_component_type_graph resource_graph = {0};
+    turbowasm_component_type_ref resource_type = turbowasm_component_type_ref_indexed(1u);
     turbowasm_trap trap = TURBOWASM_TRAP_NONE;
     import_probe other = {
         "wasi:test/other@0.2.8",
@@ -269,11 +288,16 @@ static void test_disjoint_sets_route_one_import(void) {
     assert(exec.imports.resource_lift != NULL);
     assert(exec.imports.resource_drop != NULL);
 
-    resource_value.kind = TURBOWASM_COMPONENT_TYPE_U32;
-    resource_value.as.u32 = 9u;
+    assert(turbowasm_component_type_graph_allocate(&resource_graph,2u));
+    assert(turbowasm_component_type_graph_define_resource(&resource_graph,0u,UINT64_C(0x1234)));
+    assert(turbowasm_component_type_graph_define_handle(&resource_graph,1u,TURBOWASM_COMPONENT_TYPE_OWN,0u));
+    assert(turbowasm_component_type_graph_validate(&resource_graph));
+    resource_value.kind = TURBOWASM_COMPONENT_TYPE_OWN;
+    resource_value.as.resource_rep.kind = TURBOWASM_VALUE_I32;
+    resource_value.as.resource_rep.as.i32 = 9;
     assert(exec.imports.resource_lower(
                exec.imports.context,
-               &binary.type_graph,
+               &resource_graph,
                resource_type,
                &resource_value,
                &handle) == TURBOWASM_OK);
@@ -284,12 +308,13 @@ static void test_disjoint_sets_route_one_import(void) {
     memset(&resource_value, 0, sizeof(resource_value));
     assert(exec.imports.resource_lift(
                exec.imports.context,
-               &binary.type_graph,
+               &resource_graph,
                resource_type,
                88u,
                &resource_value) == TURBOWASM_OK);
-    assert(resource_value.kind == TURBOWASM_COMPONENT_TYPE_U32);
-    assert(resource_value.as.u32 == 88u);
+    assert(resource_value.kind == TURBOWASM_COMPONENT_TYPE_OWN);
+    assert(resource_value.as.resource_rep.kind == TURBOWASM_VALUE_I32);
+    assert(resource_value.as.resource_rep.as.i32 == 88);
     assert(other.lift_calls == 0u);
     assert(clock.lift_calls == 1u);
 
@@ -301,7 +326,38 @@ static void test_disjoint_sets_route_one_import(void) {
     assert(clock.drop_calls == 1u);
     assert(clock.drop_identity == UINT64_C(0x1234));
     assert(clock.drop_handle == 99u);
+    assert(other.resource_rejections == 0u);
 
+    /* Ownership is selected independently of any handle conversion. A
+       duplicate nominal claim must not touch either provider. */
+    other.resource_owner = true;
+    assert(exec.imports.resource_lower(exec.imports.context,&resource_graph,resource_type,
+        &resource_value,&handle) == TURBOWASM_TYPE_MISMATCH);
+    assert(exec.imports.resource_lift(exec.imports.context,&resource_graph,resource_type,
+        88u,&resource_value) == TURBOWASM_TYPE_MISMATCH);
+    assert(exec.imports.resource_drop(exec.imports.context,UINT64_C(0x1234),99u) ==
+        TURBOWASM_TYPE_MISMATCH);
+    assert(other.lower_calls == 0u && other.lift_calls == 0u && other.drop_calls == 0u);
+    assert(clock.lower_calls == 1u && clock.lift_calls == 1u && clock.drop_calls == 1u);
+
+    /* A selected provider's error must propagate unchanged, even if it is
+       TYPE_MISMATCH. Never invoke a non-owner or attempt another drop. */
+    other.resource_owner = false;
+    clock.resource_status = TURBOWASM_TYPE_MISMATCH;
+    assert(exec.imports.resource_lower(exec.imports.context,&resource_graph,resource_type,
+        &resource_value,&handle) == TURBOWASM_TYPE_MISMATCH);
+    clock.resource_status = TURBOWASM_TRAPPED;
+    assert(exec.imports.resource_lift(exec.imports.context,&resource_graph,resource_type,
+        88u,&resource_value) == TURBOWASM_TRAPPED);
+    assert(exec.imports.resource_drop(exec.imports.context,UINT64_C(0x1234),99u) ==
+        TURBOWASM_TRAPPED);
+    assert(clock.lower_calls == 2u && clock.lift_calls == 2u && clock.drop_calls == 2u);
+    assert(other.resource_rejections == 0u);
+    assert(exec.imports.resource_drop(exec.imports.context,UINT64_C(0x4321),99u) ==
+        TURBOWASM_TYPE_MISMATCH);
+    assert(clock.drop_calls == 2u);
+
+    turbowasm_component_type_graph_destroy(&resource_graph);
     turbowasm_component_exec_destroy(&exec);
     turbowasm_component_binary_destroy(&binary);
 }

@@ -2154,6 +2154,12 @@ static bool socket_imported_resource_identity(
     return true;
 }
 
+static bool wasi02_sockets_resource_claim(void *context,uint64_t identity) {
+    const turbowasm_wasi02_sockets *sockets = context;
+    return sockets != NULL &&
+        socket_component_identity_kind(sockets,identity) != SOCKET_COMPONENT_RESOURCE_NONE;
+}
+
 static turbowasm_status wasi02_sockets_resource_lower(
     void *context,
     const turbowasm_component_type_graph *graph,
@@ -2378,5 +2384,6 @@ turbowasm_status turbowasm_wasi02_sockets_imports(
         wasi02_sockets_resource_lift;
     out_imports->resource_drop =
         wasi02_sockets_resource_drop;
+    out_imports->resource_claim = wasi02_sockets_resource_claim;
     return TURBOWASM_OK;
 }

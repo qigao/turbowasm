@@ -2405,38 +2405,50 @@ static turbowasm_status component_import_router_bind_async(turbowasm_component_e
     return status == TURBOWASM_OK ? turbowasm_component_exec_async_bind(lower, provider, adapter_index) : status;
 }
 
+/* Select ownership before accessing a provider handle. Ambiguous nominal
+ * claims are a type error, not a registration-order tie break. Resource
+ * operation failures (including TYPE_MISMATCH) are terminal for this route. */
+static const turbowasm_component_exec_imports *component_import_router_resource_owner(
+    const turbowasm_component_exec *exec,uint64_t identity) {
+    const turbowasm_component_exec_imports *owner = NULL;
+    if (identity == 0u) return NULL;
+    for (uint32_t i = 0u; i < exec->import_set_count; ++i) {
+        const turbowasm_component_exec_imports *candidate = &exec->import_sets[i];
+        if (candidate->resource_claim == NULL ||
+            !candidate->resource_claim(candidate->context, identity))
+            continue;
+        if (owner != NULL) return NULL;
+        owner = candidate;
+    }
+    return owner;
+}
+
+static uint64_t component_import_router_resource_declaration(
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_ref ref) {
+    const turbowasm_component_type *handle = ref.kind == TURBOWASM_COMPONENT_TYPE_REF_INDEXED
+        ? turbowasm_component_type_graph_get(graph, ref.as.indexed) : NULL;
+    const turbowasm_component_type *resource;
+    if (handle == NULL ||
+        (handle->kind != TURBOWASM_COMPONENT_TYPE_OWN &&
+         handle->kind != TURBOWASM_COMPONENT_TYPE_BORROW))
+        return 0u;
+    resource = turbowasm_component_resource_definition(graph, handle->as.handle.resource_type);
+    return resource == NULL ? 0u : resource->as.resource.identity;
+}
+
 static turbowasm_status component_import_router_resource_lower(
     void *context,
     const turbowasm_component_type_graph *graph,
     turbowasm_component_type_ref type,
     const turbowasm_component_value *value,
     uint32_t *out_handle) {
-    turbowasm_component_exec *exec =
-        (turbowasm_component_exec *)context;
-    uint32_t i;
-
-    if (exec == NULL)
-        return TURBOWASM_INVALID_ARGUMENT;
-
-    for (i = 0u; i < exec->import_set_count; ++i) {
-        const turbowasm_component_exec_imports *candidate =
-            &exec->import_sets[i];
-        turbowasm_status status;
-
-        if (candidate->resource_lower == NULL)
-            continue;
-        status = candidate->resource_lower(
-            candidate->context,
-            graph,
-            type,
-            value,
-            out_handle);
-        if (status == TURBOWASM_TYPE_MISMATCH)
-            continue;
-        return status;
-    }
-
-    return TURBOWASM_TYPE_MISMATCH;
+    turbowasm_component_exec *exec = context;
+    const turbowasm_component_exec_imports *owner;
+    if (exec == NULL) return TURBOWASM_INVALID_ARGUMENT;
+    owner = component_import_router_resource_owner(exec,
+        component_import_router_resource_declaration(graph,type));
+    if (owner == NULL || owner->resource_lower == NULL) return TURBOWASM_TYPE_MISMATCH;
+    return owner->resource_lower(owner->context,graph,type,value,out_handle);
 }
 
 static turbowasm_status component_import_router_resource_lift(
@@ -2445,62 +2457,25 @@ static turbowasm_status component_import_router_resource_lift(
     turbowasm_component_type_ref type,
     uint32_t handle,
     turbowasm_component_value *out) {
-    turbowasm_component_exec *exec =
-        (turbowasm_component_exec *)context;
-    uint32_t i;
-
-    if (exec == NULL)
-        return TURBOWASM_INVALID_ARGUMENT;
-
-    for (i = 0u; i < exec->import_set_count; ++i) {
-        const turbowasm_component_exec_imports *candidate =
-            &exec->import_sets[i];
-        turbowasm_status status;
-
-        if (candidate->resource_lift == NULL)
-            continue;
-        status = candidate->resource_lift(
-            candidate->context,
-            graph,
-            type,
-            handle,
-            out);
-        if (status == TURBOWASM_TYPE_MISMATCH)
-            continue;
-        return status;
-    }
-
-    return TURBOWASM_TYPE_MISMATCH;
+    turbowasm_component_exec *exec = context;
+    const turbowasm_component_exec_imports *owner;
+    if (exec == NULL) return TURBOWASM_INVALID_ARGUMENT;
+    owner = component_import_router_resource_owner(exec,
+        component_import_router_resource_declaration(graph,type));
+    if (owner == NULL || owner->resource_lift == NULL) return TURBOWASM_TYPE_MISMATCH;
+    return owner->resource_lift(owner->context,graph,type,handle,out);
 }
 
 static turbowasm_status component_import_router_resource_drop(
     void *context,
     uint64_t resource_identity,
     uint32_t handle) {
-    turbowasm_component_exec *exec =
-        (turbowasm_component_exec *)context;
-    uint32_t i;
-
-    if (exec == NULL)
-        return TURBOWASM_INVALID_ARGUMENT;
-
-    for (i = 0u; i < exec->import_set_count; ++i) {
-        const turbowasm_component_exec_imports *candidate =
-            &exec->import_sets[i];
-        turbowasm_status status;
-
-        if (candidate->resource_drop == NULL)
-            continue;
-        status = candidate->resource_drop(
-            candidate->context,
-            resource_identity,
-            handle);
-        if (status == TURBOWASM_TYPE_MISMATCH)
-            continue;
-        return status;
-    }
-
-    return TURBOWASM_TYPE_MISMATCH;
+    turbowasm_component_exec *exec = context;
+    const turbowasm_component_exec_imports *owner;
+    if (exec == NULL) return TURBOWASM_INVALID_ARGUMENT;
+    owner = component_import_router_resource_owner(exec,resource_identity);
+    if (owner == NULL || owner->resource_drop == NULL) return TURBOWASM_TYPE_MISMATCH;
+    return owner->resource_drop(owner->context,resource_identity,handle);
 }
 
 static turbowasm_status component_import_router_init(
@@ -2526,6 +2501,17 @@ static turbowasm_status component_import_router_init(
         if (import_sets[i].can_bind == NULL ||
             (import_sets[i].invoke == NULL && import_sets[i].async_target == NULL && import_sets[i].async_invoke == NULL) ||
             (import_sets[i].async_target != NULL && import_sets[i].async_invoke != NULL))
+            return TURBOWASM_INVALID_ARGUMENT;
+        /* A resource adapter is one complete ownership contract. Do not
+         * infer ownership by executing one of its conversion callbacks. */
+        if ((import_sets[i].resource_lower != NULL ||
+             import_sets[i].resource_lift != NULL ||
+             import_sets[i].resource_drop != NULL ||
+             import_sets[i].resource_claim != NULL) &&
+            (import_sets[i].resource_lower == NULL ||
+             import_sets[i].resource_lift == NULL ||
+             import_sets[i].resource_drop == NULL ||
+             import_sets[i].resource_claim == NULL))
             return TURBOWASM_INVALID_ARGUMENT;
         has_resource_lower =
             has_resource_lower ||

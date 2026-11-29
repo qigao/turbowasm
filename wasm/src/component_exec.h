@@ -145,6 +145,11 @@ typedef struct turbowasm_component_exec_imports {
         struct turbowasm_component_exec **provider, uint32_t *resource_type);
     /* Mutually exclusive with async_target in one capability set. */
     turbowasm_component_import_async_invoke_fn async_invoke;
+
+    /* Required for synchronous resource adapters. Pure nominal ownership
+     * query: no handle lookup, allocation, mutation or destructor. The
+     * router selects one owner before calling any resource operation. */
+    bool (*resource_claim)(void *context, uint64_t resource_identity);
 } turbowasm_component_exec_imports;
 
 typedef struct turbowasm_component_exec_canon_lower_context {
