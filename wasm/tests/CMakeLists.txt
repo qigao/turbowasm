@@ -2555,6 +2555,7 @@ target_compile_features(turbowasm_database_lifecycle_test PRIVATE c_std_11)
 add_test(NAME turbowasm_database_lifecycle_test COMMAND turbowasm_database_lifecycle_test)
 
 add_executable(turbowasm_database_bridge_test database_bridge_test.c)
+target_include_directories(turbowasm_database_bridge_test PRIVATE "${PROJECT_SOURCE_DIR}/wasm/src")
 target_link_libraries(turbowasm_database_bridge_test PRIVATE TurboWasm::Database)
 target_compile_features(turbowasm_database_bridge_test PRIVATE c_std_11)
 add_test(NAME turbowasm_database_bridge_test COMMAND turbowasm_database_bridge_test)
