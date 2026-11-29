@@ -136,6 +136,17 @@ else()
   target_compile_options(turbowasm_database_orm PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# Redis provider uses the same private database owner; Runtime stays neutral.
+add_library(turbowasm_database_redis STATIC wasm/src/database_redis.c)
+target_compile_features(turbowasm_database_redis PRIVATE c_std_11)
+target_include_directories(turbowasm_database_redis PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
+target_link_libraries(turbowasm_database_redis PRIVATE turbowasm_database_worker turbowasm_database_core TurboWasm::Runtime TurboDB::Redis CMeta::CFlow Salts::Core)
+if(MSVC)
+  target_compile_options(turbowasm_database_redis PRIVATE /W4)
+else()
+  target_compile_options(turbowasm_database_redis PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 if(TURBOWASM_ENABLE_COMPONENT)
   add_library(turbowasm_component
     wasm/src/component_api.c
