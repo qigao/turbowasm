@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pkg-config libpipewire-0.3-dev libx11-dev libxext-dev
+          sudo apt-get install -y --no-install-recommends ninja-build lld pkg-config libpipewire-0.3-dev libx11-dev libxext-dev
       - name: Select Android NDK
         if: startsWith(inputs.profile, 'android-')
         run: |

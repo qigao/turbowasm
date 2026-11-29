@@ -168,6 +168,80 @@ static uint64_t select_id(tw_db_bridge *bridge,tw_db_worker *worker,wake_signal 
         exists?sizeof metadata:sizeof empty_metadata);
     return take(instance,op);
 }
+#ifdef TW_DB_C_GUEST_PATH
+static uint32_t c_guest_export(const turbowasm_module *module,const char *name) {
+    for(size_t i=0;i<turbowasm_module_export_count(module);++i) {
+        const turbowasm_export_desc *e=turbowasm_module_export_at(module,i);
+        if(e->kind==TURBOWASM_EXTERN_FUNCTION&&e->name.size==strlen(name)&&
+            memcmp(e->name.bytes,name,e->name.size)==0)return e->item_index;
+    }
+    assert(0&&"missing C guest export");return UINT32_MAX;
+}
+
+/* Reuse the actual database and readonly policy after the original native
+ * transaction/shutdown test; execute the compiled C guest through the same
+ * bridge and worker. Each native operation must park exactly once. */
+static void qualify_c_guest(const tw_db_native_config *composition) {
+    FILE *in=fopen(TW_DB_C_GUEST_PATH,"rb");assert(in);
+    assert(fseek(in,0,SEEK_END)==0);long length=ftell(in);assert(length>0);
+    assert(fseek(in,0,SEEK_SET)==0);
+    uint8_t *bytes=malloc((size_t)length);assert(bytes);
+    assert(fread(bytes,1,(size_t)length,in)==(size_t)length);assert(fclose(in)==0);
+
+    tw_db_native native={0};tw_db_worker worker={0};tw_db_bridge bridge={0};tw_db_dispatch dispatch={0};
+    const tw_db_worker_config wc={4,PAGE_BYTES,16384,UINT64_C(30000000000),tw_db_native_step,&native};
+    assert(tw_db_native_init(&native,&policy,composition)==TW_DB_OK);
+    assert(tw_db_worker_init(&worker,&bridge,&wc,&dispatch)==TW_DB_OK);
+    assert(tw_db_bridge_init(&bridge,&policy,&cap,&dispatch)==TW_DB_OK);
+    turbowasm_module module={0};turbowasm_linker linker={0};turbowasm_instance instance={0};
+    assert(turbowasm_module_load_borrowed(&module,bytes,(size_t)length)==TURBOWASM_OK);
+    assert(turbowasm_linker_init(&linker)==TURBOWASM_OK);
+    assert(tw_db_bridge_define(&bridge,&linker)==TURBOWASM_OK);
+    assert(turbowasm_instance_create_linked(&instance,&module,&linker)==TURBOWASM_OK);
+#ifdef TW_DB_TEST_MIR
+    turbowasm_jit_backend jit={0};
+    assert(turbowasm_mir_backend_create(&jit)==TURBOWASM_OK);
+    assert(turbowasm_jit_instance_attach_backend(instance.impl,&jit,1)==TURBOWASM_OK);
+#endif
+    assert(tw_db_bridge_bind(&bridge,&instance)==TW_DB_OK);
+    wake_signal wake={0};sync_mutex_init(&wake.mutex);sync_cond_init(&wake.cond);
+    turbowasm_execution execution={0};
+    assert(turbowasm_execution_create(&execution,&instance,c_guest_export(&module,"qualify_database"),
+        NULL,0)==TURBOWASM_OK);
+    turbowasm_status status=tw_db_bridge_resume(&bridge,&execution,NULL);
+    unsigned parks=0;
+    while(status==TURBOWASM_YIELDED) {
+        assert(++parks<=5&&turbowasm_execution_yield_reason_get(&execution)==TURBOWASM_YIELD_HOST_WAIT);
+        deliver(&worker,&wake);
+        assert(tw_db_bridge_wake(&bridge,&execution)==TW_DB_OK);
+        status=tw_db_bridge_resume(&bridge,&execution,NULL);
+    }
+    assert(status==TURBOWASM_OK&&turbowasm_execution_result_count(&execution)==1);
+    const turbowasm_value *result=turbowasm_execution_result_at(&execution,0);
+    assert(result->kind==TURBOWASM_VALUE_I32);
+    if(result->as.i32)fprintf(stderr,"C database guest failed at source line %d\n",result->as.i32);
+    assert(result->as.i32==0&&parks==5);
+#ifdef TW_DB_TEST_MIR
+    turbowasm_instance_impl *p=instance.impl;
+    assert(p->jit_functions[c_guest_export(&module,"tw_db_guest_submit")].state==TURBOWASM_JIT_COMPILED);
+    assert(p->jit_functions[c_guest_export(&module,"tw_db_guest_await")].state==TURBOWASM_JIT_COMPILED);
+    assert(p->jit_functions[c_guest_export(&module,"tw_db_guest_read")].state==TURBOWASM_JIT_COMPILED);
+#endif
+    assert(tw_db_bridge_destroy_execution(&bridge,&execution)==TW_DB_OK);
+    tw_db_bridge_stop(&bridge);
+    turbowasm_instance_destroy(&instance);turbowasm_linker_destroy(&linker);
+    turbowasm_module_destroy(&module);free(bytes);
+    assert(tw_db_bridge_detach(&bridge)==TW_DB_OK);
+    tw_db_shutdown_action action={0};
+    assert(tw_db_bridge_shutdown_step(&bridge,&action)==TW_DB_OK&&action.kind==TW_DB_SHUTDOWN_DONE);
+    cflow_waitable wait=tw_db_worker_waitable(&worker);cflow_waitable_cancel(&wait);
+    assert(tw_db_worker_destroy(&worker)==TW_DB_OK);
+    assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK);
+    assert(tw_db_native_destroy(&native)==TW_DB_OK);
+    sync_cond_destroy(&wake.cond);sync_mutex_destroy(&wake.mutex);
+}
+#endif
+
 int main(void) {
     const char *root=getenv("TURBODB_ROOT");assert(root&&*root);
     char driver[4096],cwd[4096],filename[4096];
@@ -430,6 +504,9 @@ int main(void) {
     assert(tw_db_native_destroy(&sqlite)==TW_DB_OK);
     sync_cond_destroy(&wake.cond);sync_mutex_destroy(&wake.mutex);
     host_database(driver,filename,false);
+#ifdef TW_DB_C_GUEST_PATH
+    qualify_c_guest(&composition);
+#endif
     assert(remove(filename)==0);
 #ifdef _WIN32
     for(size_t i=sizeof sdk_dirs/sizeof sdk_dirs[0];i>0;--i)

@@ -17,11 +17,6 @@ typedef struct tw_db_capacity {
     size_t result_bytes, host_bytes;
 } tw_db_capacity;
 
-typedef enum tw_db_operation_state {
-    TW_DB_ADMITTED = 1, TW_DB_RUNNING = 2,
-    TW_DB_CANCEL_REQUESTED = 3, TW_DB_TERMINAL = 4
-} tw_db_operation_state;
-
 typedef struct tw_db_work {
     uint64_t operation;
     tw_db_request request;
