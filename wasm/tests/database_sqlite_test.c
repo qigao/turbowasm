@@ -439,7 +439,7 @@ int main(void) {
 #endif
 #ifdef TW_DB_TEST_COMPONENT
     qualify_component_guest(&policy,&cap,&composition,database_component_sqlite_bytes,
-        sizeof database_component_sqlite_bytes,"run",17,DATABASE_COMPONENT_SQLITE_RUN_CORE_INDEX);
+        sizeof database_component_sqlite_bytes,"run",17,0,DATABASE_COMPONENT_SQLITE_RUN_CORE_INDEX);
     /* A fresh trusted connection after native join proves commit persisted
        and both explicit rollback and the original Core shutdown rollback did not. */
     host_database(driver,filename,false,3);

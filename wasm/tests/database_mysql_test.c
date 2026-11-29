@@ -1,5 +1,8 @@
 #include "database_guest_test.h"
 #include "database_native.h"
+#ifdef TW_DB_TEST_COMPONENT
+#include "fixtures/database_component_mysql.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include "database_fault_test.h"
@@ -575,5 +578,13 @@ int main(void) {
     assert(tw_db_native_destroy(&f.provider)==TW_DB_OK);
     sync_cond_destroy(&f.wake.cond);sync_mutex_destroy(&f.wake.mutex);
     sync_cond_destroy(&f.gate_cond);sync_mutex_destroy(&f.gate_mutex);
+#ifdef TW_DB_TEST_COMPONENT
+    /* The real TLS endpoint, writable and SELECT-only accounts, and exact
+       approved statements are reused after the Core provider joins.
+       The separate CI server oracle verifies the additional committed row. */
+    qualify_component_guest(&policy,&cap,&composition,database_component_mysql_bytes,
+        sizeof database_component_mysql_bytes,"run",DATABASE_COMPONENT_MYSQL_WAITS,
+        DATABASE_COMPONENT_MYSQL_FAILED,DATABASE_COMPONENT_MYSQL_RUN_CORE_INDEX);
+#endif
     return 0;
 }

@@ -230,20 +230,24 @@ static inline void qualify_c_guest(const tw_db_policy *grants,const tw_db_capaci
  * Retire relinquished operation receipts between guest resumes, so a long
  * Component call needs only the configured bounded operation table. No
  * implicit close is allowed in this qualification: every guest resource
- * must be explicitly closed and dropped. */
-static inline unsigned component_retire_receipts(tw_db_bridge *bridge,const tw_db_capacity *limits) {
+ * must be explicitly closed and dropped. Count only explicitly expected
+ * failed-no-effect receipts; other outcomes fail immediately. */
+static inline unsigned component_retire_receipts(tw_db_bridge *bridge,const tw_db_capacity *limits,
+    unsigned *failed,unsigned expected_failed) {
     unsigned retired=0;
     for(;;) {
         tw_db_shutdown_action action={0};
         assert(tw_db_bridge_cleanup_step(bridge,&action)==TW_DB_OK);
         if(action.kind==TW_DB_SHUTDOWN_DONE)return retired;
-        assert(action.kind==TW_DB_SHUTDOWN_RETIRED&&action.receipt.outcome==TW_DB_SUCCESS);
+        assert(action.kind==TW_DB_SHUTDOWN_RETIRED);
+        if(action.receipt.outcome==TW_DB_FAILED_NO_EFFECT)assert(++*failed<=expected_failed);
+        else assert(action.receipt.outcome==TW_DB_SUCCESS);
         assert(++retired<=limits->operations);
     }
 }
 static inline void qualify_component_guest(const tw_db_policy *grants,const tw_db_capacity *limits,
     const tw_db_native_config *composition,const uint8_t *bytes,size_t length,
-    const char *entry,unsigned expected_parks,uint32_t relay_function) {
+    const char *entry,unsigned expected_parks,unsigned expected_failed,uint32_t relay_function) {
     tw_db_native native={0};tw_db_worker worker={0};tw_db_bridge bridge={0};tw_db_dispatch dispatch={0};
     const tw_db_worker_config wc={limits->operations,limits->result_bytes,16384,UINT64_C(30000000000),tw_db_native_step,&native};
     assert(tw_db_native_init(&native,grants,composition)==TW_DB_OK);
@@ -275,12 +279,12 @@ static inline void qualify_component_guest(const tw_db_policy *grants,const tw_d
     turbowasm_name name={(const uint8_t *)entry,(uint32_t)strlen(entry)};
     assert(turbowasm_component_call_create(&call,&instance,name,NULL,0)==TURBOWASM_OK);
     status=tw_db_component_resume(&bridge,&call,NULL);
-    unsigned parks=0,retired=0;
+    unsigned parks=0,retired=0,failed=0;
     while(status==TURBOWASM_YIELDED) {
         assert(++parks<=expected_parks&&turbowasm_component_call_yield_reason_get(&call)==TURBOWASM_YIELD_HOST_WAIT);
         assert(tw_db_component_wake(&bridge,&call)==TW_DB_PENDING);
         deliver(&worker,&wake);
-        retired+=component_retire_receipts(&bridge,limits);
+        retired+=component_retire_receipts(&bridge,limits,&failed,expected_failed);
         assert(tw_db_component_wake(&bridge,&call)==TW_DB_OK);
         status=tw_db_component_resume(&bridge,&call,NULL);
     }
@@ -292,8 +296,8 @@ static inline void qualify_component_guest(const tw_db_policy *grants,const tw_d
         value.kind==TURBOWASM_COMPONENT_HOST_U32&&value.as.u32==1);
     assert(turbowasm_component_host_value_destroy(&value)==TURBOWASM_OK);
     assert(tw_db_component_destroy_call(&bridge,&call)==TW_DB_OK);
-    retired+=component_retire_receipts(&bridge,limits);
-    assert(retired==expected_parks&&impl->exec.resource_table.live_count==0);
+    retired+=component_retire_receipts(&bridge,limits,&failed,expected_failed);
+    assert(retired==expected_parks&&failed==expected_failed&&impl->exec.resource_table.live_count==0);
 #ifdef TW_DB_TEST_MIR
     /* The two-module fixtures use memory/realloc in instance 0, import
        aggregation in instance 1, and the actual guest relay in instance 2. */
@@ -312,8 +316,8 @@ static inline void qualify_component_guest(const tw_db_policy *grants,const tw_d
     assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK);
     assert(tw_db_native_destroy(&native)==TW_DB_OK);
     sync_cond_destroy(&wake.cond);sync_mutex_destroy(&wake.mutex);
-    fprintf(stderr,"Native database Component %s: %u real host waits, %u retired receipts, no remaining resource\n",
-        entry,parks,retired);
+    fprintf(stderr,"Native database Component %s: %u real host waits, %u retired receipts (%u failed-no-effect), no remaining resource\n",
+        entry,parks,retired,failed);
 }
 #endif
 
