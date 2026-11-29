@@ -4,6 +4,7 @@
 #include "database_component.h"
 #include "component_api_internal.h"
 #include "fixtures/database_component.h"
+#include "fixtures/database_component_data.h"
 #endif
 #ifdef TW_DB_TEST_MIR
 #include "instance_internal.h"
@@ -580,12 +581,193 @@ static void test_component_bridge(void) {
     assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK);
     assert(p.starts==4&&p.closes==2&&p.cancels==1);
 }
+
+/* Actual Component calls traverse the canonical ABI, policy, manager and
+ * shared dispatch. The controlled provider verifies the request snapshot
+ * and returns the same receipt formats as the native SQL/Redis providers. */
+typedef struct typed_probe {
+    unsigned starts,sql_executes,queries,fetches,commands,closes;
+    tw_db_kind closed[8];
+    uintptr_t next_native;
+    bool failed,malformed;
+} typed_probe;
+
+static const uint8_t utf8_text[]={0xe4,0xb8,0xad};
+static const uint8_t payload_bytes[]={0,0xff,0x61,0};
+static const tw_db_parameter typed_values[]={
+    {.kind=TW_DB_NULL},
+    {.kind=TW_DB_BOOL,.as.boolean=true},
+    {.kind=TW_DB_I64,.as.i64=-7},
+    {.kind=TW_DB_U64,.as.u64=UINT64_C(0x8000000000000001)},
+    {.kind=TW_DB_F64,.as.f64=1.5},
+    {.kind=TW_DB_TEXT,.as.bytes={utf8_text,sizeof utf8_text}},
+    {.kind=TW_DB_BLOB,.as.bytes={payload_bytes,sizeof payload_bytes}},
+    {.kind=TW_DB_TEXT,.as.bytes={NULL,0}},
+    {.kind=TW_DB_BLOB,.as.bytes={NULL,0}},
+};
+static const uint32_t typed_masks[]={TW_DB_MASK(TW_DB_NULL),TW_DB_MASK(TW_DB_BOOL),TW_DB_MASK(TW_DB_I64),
+    TW_DB_MASK(TW_DB_U64),TW_DB_MASK(TW_DB_F64),TW_DB_MASK(TW_DB_TEXT),TW_DB_MASK(TW_DB_BLOB),
+    TW_DB_MASK(TW_DB_TEXT),TW_DB_MASK(TW_DB_BLOB)};
+static const tw_db_template typed_templates[]={
+    {"item.put",TW_DB_MASK(TW_DB_EXECUTE),typed_masks,9},
+    {"item.get",TW_DB_MASK(TW_DB_QUERY),typed_masks,9}
+};
+static const tw_db_alias typed_aliases[]={
+    {"local",TW_DB_SQL,0,0,typed_templates,2},
+    {"cache",TW_DB_REDIS,0,TW_DB_MASK(TW_DB_GET)|TW_DB_MASK(TW_DB_HSET),NULL,0}
+};
+static const tw_db_policy typed_policy={{512,24,128,9,3,16},typed_aliases,2};
+static const tw_db_capacity typed_capacity={2,1,1,16,256,65536};
+
+static bool bytes_equal(tw_db_bytes a,tw_db_bytes b) {
+    return a.size==b.size&&(!a.size||memcmp(a.data,b.data,a.size)==0);
+}
+static void check_parameter(tw_db_parameter got,tw_db_parameter expected) {
+    assert(got.kind==expected.kind);
+    switch(got.kind) {
+    case TW_DB_NULL:break;
+    case TW_DB_BOOL:assert(got.as.boolean==expected.as.boolean);break;
+    case TW_DB_I64:assert(got.as.i64==expected.as.i64);break;
+    case TW_DB_U64:assert(got.as.u64==expected.as.u64);break;
+    case TW_DB_F64:assert(got.as.f64==expected.as.f64);break;
+    case TW_DB_TEXT:case TW_DB_BLOB:assert(bytes_equal(got.as.bytes,expected.as.bytes));break;
+    default:assert(false);
+    }
+}
+static void typed_dispatch(void *context,tw_db_bridge *bridge,const tw_db_work *work) {
+    typed_probe *p=context;
+    uint8_t data[256];
+    tw_db_writer writer={data,sizeof data,0};
+    tw_db_reader reader={work->request.arguments.data,work->request.arguments.size};
+    uintptr_t native=0;
+    tw_db_outcome outcome=TW_DB_SUCCESS;
+    ++p->starts;
+    switch(work->request.opcode) {
+    case TW_DB_OPEN_SQL:
+        assert(work->request.alias_index==0&&work->native_owner==0);native=++p->next_native;break;
+    case TW_DB_OPEN_REDIS:
+        assert(work->request.alias_index==1&&work->native_owner==0);native=++p->next_native;break;
+    case TW_DB_EXECUTE:case TW_DB_QUERY:
+        assert(work->native_kind==TW_DB_SQL&&work->native_owner&&work->request.alias_index==0&&
+            work->request.argument_count==9&&work->request.template_index==(work->request.opcode==TW_DB_EXECUTE?0u:1u));
+        for(size_t i=0;i<9;++i) {
+            tw_db_parameter got;
+            assert(tw_db_read_parameter(&reader,128,&got));
+            check_parameter(got,typed_values[i]);
+        }
+        assert(reader.remaining==0);
+        if(work->request.opcode==TW_DB_EXECUTE) {
+            ++p->sql_executes;
+            if(p->failed)outcome=TW_DB_FAILED_NO_EFFECT;
+            else {
+                assert(tw_db_write_u64(&writer,7));
+                if(p->malformed) { data[8]=0xff;writer.size=9; }
+            }
+        } else {
+            ++p->queries;native=++p->next_native;
+            assert(tw_db_write_u32(&writer,9)&&tw_db_write_u32(&writer,1)&&tw_db_write_u64(&writer,1));
+            for(unsigned i=0;i<9;++i) {
+                uint8_t label[]={'c',(uint8_t)('0'+i)};
+                assert(tw_db_write_text(&writer,(tw_db_bytes){label,2}));
+            }
+        }
+        break;
+    case TW_DB_FETCH:
+        assert(work->native_kind==TW_DB_CURSOR&&work->request.rows==1);
+        ++p->fetches;
+        assert(tw_db_write_u32(&writer,1)&&tw_db_write_u32(&writer,1)&&tw_db_write_u32(&writer,9));
+        for(size_t i=0;i<9;++i)assert(tw_db_write_parameter(&writer,128,typed_values[i]));
+        break;
+    case TW_DB_REDIS_COMMAND:{
+        assert(work->native_kind==TW_DB_REDIS&&work->request.alias_index==1);
+        ++p->commands;
+        tw_db_bytes key;
+        assert(tw_db_read_bytes(&reader,128,&key));
+        tw_db_parameter value={0};
+        if(work->request.command==TW_DB_HSET) {
+            tw_db_bytes field,blob;
+            assert(work->request.argument_count==3&&bytes_equal(key,(tw_db_bytes){(const uint8_t *)"key",3}));
+            assert(tw_db_read_bytes(&reader,128,&field)&&bytes_equal(field,(tw_db_bytes){(const uint8_t *)"field",5}));
+            assert(tw_db_read_bytes(&reader,128,&blob)&&bytes_equal(blob,typed_values[6].as.bytes));
+            value=(tw_db_parameter){.kind=TW_DB_I64,.as.i64=1};
+        } else {
+            assert(work->request.command==TW_DB_GET&&work->request.argument_count==1);
+            if(bytes_equal(key,(tw_db_bytes){(const uint8_t *)"key",3}))value=typed_values[6];
+            else if(bytes_equal(key,(tw_db_bytes){(const uint8_t *)"nil",3}))value=typed_values[0];
+            else {assert(bytes_equal(key,(tw_db_bytes){(const uint8_t *)"empty",5}));value=typed_values[8];}
+        }
+        assert(reader.remaining==0&&tw_db_write_parameter(&writer,128,value));
+        break;
+    }
+    case TW_DB_CLOSE:
+        assert(work->native_owner&&p->closes<8);
+        p->closed[p->closes++]=work->native_kind;
+        break;
+    default:assert(false);
+    }
+    assert(tw_db_bridge_complete(bridge,work->operation,outcome,native,writer.data,writer.size)==TW_DB_OK);
+}
+static void typed_cancel(void *context,tw_db_bridge *bridge,uint64_t operation) {
+    (void)context;(void)bridge;(void)operation;assert(false);
+}
+static void typed_drain(tw_db_bridge *bridge,bool shutdown,unsigned retired,unsigned dispatched) {
+    for(unsigned i=0;i<32;++i) {
+        tw_db_shutdown_action a={0};
+        tw_db_status s=shutdown?tw_db_bridge_shutdown_step(bridge,&a):tw_db_bridge_cleanup_step(bridge,&a);
+        assert(s==TW_DB_OK);
+        if(a.kind==TW_DB_SHUTDOWN_DONE){assert(retired==0&&dispatched==0);return;}
+        if(a.kind==TW_DB_SHUTDOWN_RETIRED){assert(retired);--retired;}
+        else {assert(a.kind==TW_DB_SHUTDOWN_DISPATCH&&dispatched);--dispatched;}
+    }
+    assert(false);
+}
+static void test_component_data(void) {
+    tw_db_bridge bridge={0};typed_probe p={0};
+    tw_db_dispatch dispatch={&p,typed_dispatch,typed_cancel};
+    turbowasm_component component={0};turbowasm_component_instance instance={0};
+    turbowasm_component_host_imports imports={0};
+    assert(tw_db_bridge_init(&bridge,&typed_policy,&typed_capacity,&dispatch)==TW_DB_OK);
+    assert(tw_db_component_imports(&bridge,&imports)==TW_DB_OK);
+    turbowasm_status status=turbowasm_component_load_borrowed(&component,database_component_data_bytes,sizeof database_component_data_bytes);
+    assert(status==TURBOWASM_OK);
+    assert(turbowasm_component_instance_create_with_host_imports(&instance,&component,&imports,1)==TURBOWASM_OK);
+    attach_component(&instance);
+    assert(tw_db_component_bind(&bridge,&instance)==TW_DB_OK);
+    component_integer(&instance,"sql");
+    assert(p.starts==4&&p.sql_executes==1&&p.queries==1&&p.fetches==1);
+    typed_drain(&bridge,false,6,2); /* four operations, two cleanup closes */
+    assert(p.closes==2&&p.closed[0]==TW_DB_CURSOR&&p.closed[1]==TW_DB_SQL);
+    component_integer(&instance,"redis");
+    assert(p.commands==4);
+    typed_drain(&bridge,false,6,1); /* open + four commands + close */
+    assert(p.closes==3&&p.closed[2]==TW_DB_REDIS);
+    p.failed=true;
+    component_integer(&instance,"failed");
+    typed_drain(&bridge,false,3,1);
+    assert(p.closes==4&&p.closed[3]==TW_DB_SQL);
+    p.failed=false;p.malformed=true;
+    turbowasm_component_host_value value={0};
+    size_t count=0;turbowasm_trap trap=TURBOWASM_TRAP_NONE;
+    assert(turbowasm_component_instance_invoke(&instance,component_name("malformed"),NULL,0,&value,1,&count,&trap)==TURBOWASM_INVALID_ARGUMENT);
+    assert(p.sql_executes==3&&p.queries==1&&p.fetches==1&&p.commands==4);
+    /* Faulting guest still owns the operation and SQL handle. Detach runs
+       actual canonical drops before final shutdown drains native identity. */
+    tw_db_bridge_stop(&bridge);
+    turbowasm_component_instance_destroy(&instance);
+    turbowasm_component_destroy(&component);
+    assert(tw_db_component_detach(&bridge)==TW_DB_OK);
+    typed_drain(&bridge,true,3,1);
+    assert(p.closes==5&&p.closed[4]==TW_DB_SQL);
+    assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK);
+}
+
 #endif
 
 int main(void) {
     test_bridge();
 #ifdef TW_DB_TEST_COMPONENT
     test_component_bridge();
+    test_component_data();
 #endif
     test_guest_discard();
     test_shutdown_order();
