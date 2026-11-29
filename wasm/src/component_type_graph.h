@@ -2,61 +2,10 @@
 #define TURBOWASM_COMPONENT_TYPE_GRAPH_H
 
 #include <cmeta/cmeta.h>
+#include <component_import.h>
 
 #include <stdbool.h>
 #include <stdint.h>
-
-typedef uint32_t turbowasm_component_type_id;
-
-enum {
-    TURBOWASM_COMPONENT_TYPE_INVALID = UINT32_MAX
-};
-
-typedef enum turbowasm_component_type_kind {
-    TURBOWASM_COMPONENT_TYPE_UNDEFINED = 0,
-    TURBOWASM_COMPONENT_TYPE_BOOL,
-    TURBOWASM_COMPONENT_TYPE_S8,
-    TURBOWASM_COMPONENT_TYPE_U8,
-    TURBOWASM_COMPONENT_TYPE_S16,
-    TURBOWASM_COMPONENT_TYPE_U16,
-    TURBOWASM_COMPONENT_TYPE_S32,
-    TURBOWASM_COMPONENT_TYPE_U32,
-    TURBOWASM_COMPONENT_TYPE_S64,
-    TURBOWASM_COMPONENT_TYPE_U64,
-    TURBOWASM_COMPONENT_TYPE_F32,
-    TURBOWASM_COMPONENT_TYPE_F64,
-    TURBOWASM_COMPONENT_TYPE_CHAR,
-    TURBOWASM_COMPONENT_TYPE_STRING,
-    TURBOWASM_COMPONENT_TYPE_LIST,
-    TURBOWASM_COMPONENT_TYPE_RECORD,
-    TURBOWASM_COMPONENT_TYPE_TUPLE,
-    TURBOWASM_COMPONENT_TYPE_VARIANT,
-    TURBOWASM_COMPONENT_TYPE_OPTION,
-    TURBOWASM_COMPONENT_TYPE_RESULT,
-    TURBOWASM_COMPONENT_TYPE_ENUM,
-    TURBOWASM_COMPONENT_TYPE_FLAGS,
-    TURBOWASM_COMPONENT_TYPE_FUNCTION,
-    TURBOWASM_COMPONENT_TYPE_RESOURCE,
-    TURBOWASM_COMPONENT_TYPE_OWN,
-    TURBOWASM_COMPONENT_TYPE_BORROW,
-    TURBOWASM_COMPONENT_TYPE_INSTANCE,
-    /* Private metadata until async execution and the host boundary are ready. */
-    TURBOWASM_COMPONENT_TYPE_FUTURE,
-    TURBOWASM_COMPONENT_TYPE_STREAM
-} turbowasm_component_type_kind;
-
-typedef enum turbowasm_component_type_ref_kind {
-    TURBOWASM_COMPONENT_TYPE_REF_INDEXED = 0,
-    TURBOWASM_COMPONENT_TYPE_REF_INLINE
-} turbowasm_component_type_ref_kind;
-
-typedef struct turbowasm_component_type_ref {
-    turbowasm_component_type_ref_kind kind;
-    union {
-        turbowasm_component_type_id indexed;
-        turbowasm_component_type_kind inline_type;
-    } as;
-} turbowasm_component_type_ref;
 
 typedef struct turbowasm_component_instance_type
     turbowasm_component_instance_type;
@@ -143,13 +92,13 @@ typedef struct turbowasm_component_type {
 } turbowasm_component_type;
 
 struct turbowasm_component_type_view;
-typedef struct turbowasm_component_type_graph {
+struct turbowasm_component_type_graph {
     turbowasm_component_type *types;
     uint32_t count;
     /* Only instantiated views set this; decoded metadata remains immutable.
      * Nested graphs borrow the same exec-local resource identity scope. */
     struct turbowasm_component_type_view *view;
-} turbowasm_component_type_graph;
+};
 
 typedef enum turbowasm_component_instance_type_export_kind {
     TURBOWASM_COMPONENT_INSTANCE_EXPORT_FUNCTION = 1,

@@ -74,8 +74,6 @@ typedef enum turbowasm_component_string_encoding {
     TURBOWASM_COMPONENT_STRING_LATIN1_UTF16
 } turbowasm_component_string_encoding;
 
-typedef struct turbowasm_component_value turbowasm_component_value;
-
 typedef enum turbowasm_component_string_origin {
     TURBOWASM_COMPONENT_STRING_ORIGIN_UTF8 = 0,
     TURBOWASM_COMPONENT_STRING_ORIGIN_UTF16,
