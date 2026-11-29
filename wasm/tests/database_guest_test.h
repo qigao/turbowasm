@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { SUBMIT=8,POLL,AWAIT,RECEIPT,READ,TAKE,CANCEL,DROP,PUT,GET };
+enum { SUBMIT=8,POLL,AWAIT,RECEIPT,READ,TAKE,CANCEL,DROP,PUT,GET,GROW };
 
 typedef struct wake_signal {sync_mutex_t mutex;sync_cond_t cond;bool ready;} wake_signal;
 static inline void notify(void *context) {

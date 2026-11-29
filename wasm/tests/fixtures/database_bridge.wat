@@ -8,7 +8,7 @@
   (import "turbodb:db" "take_resource" (func $take_resource (param i64) (result i32 i64)))
   (import "turbodb:db" "cancel" (func $cancel (param i64) (result i32)))
   (import "turbodb:db" "drop" (func $drop (param i64) (result i32)))
-  (memory (export "memory") 1 1)
+  (memory (export "memory") 1 2) ;; shared variant: 1 2 shared
   (func (export "submit") (param i32 i64 i64 i64) (result i32 i64) local.get 0 local.get 1 local.get 2 local.get 3 call $submit)
   (func (export "poll") (param i64) (result i32 i32) local.get 0 call $poll)
   (func (export "await") (param i64) (result i32 i32) local.get 0 call $await)
@@ -19,4 +19,5 @@
   (func (export "drop") (param i64) (result i32) local.get 0 call $drop)
   (func (export "put") (param i32 i32) local.get 0 local.get 1 i32.store8)
   (func (export "get") (param i32) (result i32) local.get 0 i32.load8_u)
+  (func (export "grow") (param i32) (result i32) local.get 0 memory.grow)
 )

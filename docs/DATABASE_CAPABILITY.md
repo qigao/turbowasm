@@ -1326,3 +1326,45 @@ job or extra fault gate. This is capability-local authorization and
 quota, not global token secrecy or a database row-level ACL. Actual
 new CI is required; audit guest-memory growth/shared memory and
 supported sanitizers before closing the M5 parent gate.
+
+## 35. M5d host-memory growth and shared backing (#445)
+
+M5c.2 #474 merged after Native CI #979 8/8, Linux 249/249,
+MySQL interpreter/MIR 15.28/15.27 s and mixed Redis interpreter/MIR
+5.81/5.83 s; all twelve SET-loss gates retired.
+
+Bridge input is copied using protected memory_read64 into bounded
+scratch and copied to charged manager operation storage before
+dispatch. Results are copied from immutable receipt storage using
+protected memory_write64. No native operation retains a guest span.
+The existing host_memory_copy_test covers shared imported memory32/64
+and growth. Guest threads must synchronize their own message buffers.
+
+The canonical guest fixture grows from one to two pages; append
+memory.grow without changing existing function indices. Instance B uses
+the same fixture with the shared limits bit set. Extend actual Redis
+SET in both ordinary and shared memory: a host test barrier holds one
+accepted descriptor before the existing native worker receives it.
+Grow and overwrite the original request, then forward exactly once.
+GET verifies the original binary/empty data; read immutable receipt
+into the new page, require crossing-end trap with no partial write and
+unchanged receipt. No new target, mock success, production API or relay
+gate. Actual native CI required. Sanitizer qualification is separate:
+current release matrix is not an instrumented build.
+
+## 36. M5d sanitizer qualification
+
+In the existing Linux x64 native job, reuse llvm-native-asan-ubsan-user
+for the actual host-memory-copy, database admission/lifecycle/bridge,
+worker and SQLite CTests, and build the existing Redis interpreter/MIR
+executables under the same instrumentation. Run release and instrumented
+mixed Redis CTests against the same explicitly provisioned disposable
+Redis and TLS MySQL services, with a fresh instance of the existing loss
+relay per run. Require leak detection and halt-on-error; retain the
+independent relay evidence and diagnostics from both builds. Release
+SDK staging still uses only the original release preset. No new CI job,
+probe, consumer target, or SDK profile. TurboDB/CMeta/Base published
+binaries and generated MIR machine code are not fully instrumented;
+this qualifies the compiled TurboWasm host and adapters, not full
+upstream sanitizer coverage. TSan is not a release gate. No new CI
+result is claimed until both real mixed runs and formal tests pass.

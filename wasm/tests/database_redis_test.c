@@ -101,6 +101,9 @@ typedef struct fixture {
     unsigned starts;
     unsigned cancel_notifications;
     uint64_t last_dispatch;
+    bool hold_next;
+    tw_db_work held_work;
+    uint8_t shared_module[sizeof database_bridge_bytes];
     tw_db_dispatch worker_dispatch;
     uint64_t last_deadline,last_finished;
     bool last_interrupted,last_mysql_interrupted;
@@ -133,6 +136,12 @@ static tw_db_worker_step step(void *context,const tw_db_worker_call *call,
 static void dispatch_start(void *context,tw_db_bridge *bridge,const tw_db_work *work) {
     fixture *f=context;
     f->last_dispatch=work->operation;
+    if(f->hold_next) {
+        /* Test-only barrier before the real native owner consumes work. */
+        assert(!f->held_work.operation&&work->request.opcode==TW_DB_REDIS_COMMAND);
+        f->hold_next=false;f->held_work=*work;
+        return;
+    }
     f->worker_dispatch.start(f->worker_dispatch.context,bridge,work);
 }
 
@@ -233,7 +242,14 @@ static void init(fixture *f,const char *instance_name,const char *driver,const c
     assert(tw_db_worker_init(&f->worker,&f->bridge,&wc,&f->worker_dispatch)==TW_DB_OK);
     const tw_db_dispatch dispatch={f,dispatch_start,dispatch_cancel};
     assert(tw_db_bridge_init(&f->bridge,granted,limits,&dispatch)==TW_DB_OK);
-    assert(turbowasm_module_load_borrowed(&f->module,database_bridge_bytes,
+    const uint8_t *module_bytes=database_bridge_bytes;
+    if(restricted) {
+        memcpy(f->shared_module,database_bridge_bytes,sizeof f->shared_module);
+        assert(f->shared_module[TW_DATABASE_BRIDGE_MEMORY_FLAGS_OFFSET]==1u);
+        f->shared_module[TW_DATABASE_BRIDGE_MEMORY_FLAGS_OFFSET]=3u;
+        module_bytes=f->shared_module;
+    }
+    assert(turbowasm_module_load_borrowed(&f->module,module_bytes,
         sizeof database_bridge_bytes)==TURBOWASM_OK);
     assert(turbowasm_linker_init(&f->linker)==TURBOWASM_OK);
     assert(tw_db_bridge_define(&f->bridge,&f->linker)==TURBOWASM_OK);
@@ -273,6 +289,56 @@ static void command(fixture *f,uint64_t handle,uint32_t cmd,
     if(expected)check_bytes(&f->instance,op,expected,size);
     else receipt(&f->instance,op,TW_DB_FAILED_NO_EFFECT,0);
     single(&f->instance,DROP,op,TW_DB_OK);
+}
+
+/* Actual native SET after guest growth and mutation, before native entry. */
+static void snapshot_set(fixture *f,uint64_t handle,tw_db_bytes value,
+    const uint8_t *expected,size_t expected_size) {
+    const tw_db_bytes args[]={key,value};
+    uint8_t bytes[256];size_t n=request(bytes,sizeof bytes,TW_DB_SET,args,2);
+    unsigned before=f->starts;
+    assert(!f->held_work.operation&&!f->hold_next);
+    f->hold_next=true;
+    uint64_t op=submit(&f->instance,TW_DB_REDIS_COMMAND,handle,bytes,n,TW_DB_OK);
+    assert(!f->hold_next&&f->held_work.operation==op&&f->starts==before);
+    turbowasm_value page=i32(1),previous;
+    call(&f->instance,GROW,&page,1,&previous,1);
+    assert(previous.as.i32==1);
+    for(size_t j=0;j<n;++j) {
+        turbowasm_value a[]={i32(8192+(uint32_t)j),i32(0xff)};
+        call(&f->instance,PUT,a,2,NULL,0);
+    }
+    assert(submit(&f->instance,TW_DB_CLOSE,handle,NULL,0,TW_DB_BUSY)==0);
+    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING&&f->starts==before);
+    f->worker_dispatch.start(f->worker_dispatch.context,&f->bridge,&f->held_work);
+    f->held_work=(tw_db_work){0};
+    settle(&f->bridge,&f->worker,&f->wake,&f->instance,op);
+    check_bytes(&f->instance,op,ok_reply,sizeof ok_reply);
+    assert(f->starts==before+1u);
+    single(&f->instance,DROP,op,TW_DB_OK);
+
+    n=request(bytes,sizeof bytes,TW_DB_GET,&key,1);
+    op=issue(f,TW_DB_REDIS_COMMAND,handle,bytes,n);
+    check_bytes(&f->instance,op,expected,expected_size);
+    turbowasm_value out[2],read[]={i64(op),i64(0),i64(65536),i64(expected_size)};
+    call(&f->instance,READ,read,4,out,2);
+    assert(out[0].as.i32==TW_DB_OK&&(uint64_t)out[1].as.i64==expected_size);
+    for(size_t j=0;j<expected_size;++j) {
+        turbowasm_value a=i32(65536u+(uint32_t)j),v;
+        call(&f->instance,GET,&a,1,&v,1);assert(v.as.i32==expected[j]);
+    }
+    /* A crossing-end protected copy must not modify even the final byte. */
+    turbowasm_value marker[]={i32(131071),i32(0x5a)};
+    call(&f->instance,PUT,marker,2,NULL,0);
+    read[2]=i64(131071);
+    size_t count=0;turbowasm_trap trap=TURBOWASM_TRAP_NONE;
+    assert(turbowasm_instance_invoke(&f->instance,READ,read,4,out,2,&count,&trap)==TURBOWASM_TRAPPED);
+    assert(trap==TURBOWASM_TRAP_MEMORY_OUT_OF_BOUNDS);
+    turbowasm_value addr=i32(131071),last;
+    call(&f->instance,GET,&addr,1,&last,1);assert(last.as.i32==0x5a);
+    check_bytes(&f->instance,op,expected,expected_size);
+    single(&f->instance,DROP,op,TW_DB_OK);
+    fprintf(stderr,"Memory " ENGINE ": actual SET snapshot survives grow/overwrite; protected result copy and OOB trap verified\n");
 }
 
 static void close_ok(fixture *f,uint64_t handle) {
@@ -667,9 +733,7 @@ static void qualify_instance_policy(fixture *full,fixture *limited,uint64_t hand
     /* A and B have the same alias, handle and logical key, but only A
        contains the original value. A write using that number in B
        resolves B's own resource, never the foreign resource. */
-    const tw_db_bytes args[]={key,empty};
-    command(limited,handle,TW_DB_SET,args,2,ok_reply,sizeof ok_reply);
-    command(limited,handle,TW_DB_GET,&key,1,empty_reply,sizeof empty_reply);
+    snapshot_set(limited,handle,empty,empty_reply,sizeof empty_reply);
     command(full,handle,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
 
     /* B owns two completed-but-retained receipts. A remains independently
@@ -855,7 +919,7 @@ int main(void) {
     assert(submit(&a.instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_LIMIT)==0);
     command(&a,first,TW_DB_GET,&key,1,nil_reply,sizeof nil_reply);
     const tw_db_bytes set_args[]={key,binary};
-    command(&a,first,TW_DB_SET,set_args,2,ok_reply,sizeof ok_reply);
+    snapshot_set(&a,first,binary,binary_reply,sizeof binary_reply);
     command(&a,other,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
     command(&b,isolated,TW_DB_GET,&key,1,nil_reply,sizeof nil_reply);
     qualify_instance_policy(&a,&b,first);

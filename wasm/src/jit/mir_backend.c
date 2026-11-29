@@ -5901,6 +5901,12 @@ done:
     return status;
 }
 
+/* MIR_gen returns machine code, not a Clang-instrumented C function.
+ * UBSan's function check reads metadata at entry[-8], which may be
+ * outside the JIT code mapping. Keep ASan and all other UBSan checks. */
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
 static turbowasm_status turbowasm_mir_invoke_compiled_inner(
     const turbowasm_compiled_function *compiled,
     turbowasm_jit_invocation_context *context,
@@ -6528,6 +6534,10 @@ size_t turbowasm_mir_backend_code_memory_used(
     return MIR_get_code_mapped_size(context->mir);
 }
 
+/* The constant smoke entry has the same generated-code ABI boundary. */
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
 turbowasm_status turbowasm_mir_backend_smoke_constant(
     turbowasm_jit_backend *backend,
     int64_t expected) {
