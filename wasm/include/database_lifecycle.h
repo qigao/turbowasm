@@ -3,7 +3,11 @@
 
 #include "database_wire.h"
 
-/* Private owner-thread core, independent of database drivers and guest
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Host-only owner-thread core, independent of database drivers and guest
  * registration. No callback or scheduler is created here. Provider progress
  * must be delivered on this owner, never on a native completion thread. */
 typedef struct tw_db_manager { void *impl; } tw_db_manager;
@@ -120,5 +124,9 @@ tw_db_status tw_db_manager_shutdown_next(tw_db_manager *manager,tw_db_shutdown_a
  * has been explicitly drained outside this manager. Never invokes a provider
  * or retries the failed close. The failed receipt remains for retirement. */
 tw_db_status tw_db_manager_confirm_shutdown_close(tw_db_manager *manager,uint64_t operation);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
