@@ -215,9 +215,8 @@ typedef struct pending_fault {
 
 typedef enum fault_end { FAULT_CANCEL, FAULT_DISCONNECT, FAULT_DEADLINE } fault_end;
 
-static pending_fault begin_fault(fixture *f,uint64_t direct,bool committed) {
+static pending_fault arm_fault(fixture *f,uint64_t fault,bool committed) {
     const char *control=required("TW_REDIS_FAULT_CONTROL");
-    uint64_t fault=open_alias(f,fault_alias,sizeof fault_alias);
     command(f,fault,TW_DB_GET,&key,1,nil_reply,sizeof nil_reply);
     const tw_db_bytes set_args[]={key,binary};
     uint8_t bytes[256];size_t n=request(bytes,sizeof bytes,TW_DB_SET,set_args,2);
@@ -234,19 +233,22 @@ static pending_fault begin_fault(fixture *f,uint64_t direct,bool committed) {
     assert(submit(&f->instance,TW_DB_CLOSE,fault,NULL,0,TW_DB_BUSY)==0);
     assert(submit(&f->instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_LIMIT)==0);
 
-    /* Same database owner, separate pool and real server response. */
-    command(f,direct,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
-    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
-    turbowasm_value a=i64(op),r[2];
-    call(&f->instance,POLL,&a,1,r,2);
-    assert(r[0].as.i32==TW_DB_OK&&r[1].as.i32==TW_DB_RUNNING);
-    return (pending_fault){fault,op,submitted,f->starts};
+    /* Sample provider start count only after the independent receipt. */
+    return (pending_fault){fault,op,submitted,0};
 }
 
-static void qualify_fault(fixture *f,uint64_t direct,fault_end end) {
+static void fault_still_running(fixture *f,pending_fault *pending) {
+    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    turbowasm_value a=i64(pending->operation),r[2];
+    call(&f->instance,POLL,&a,1,r,2);
+    assert(r[0].as.i32==TW_DB_OK&&r[1].as.i32==TW_DB_RUNNING);
+    pending->starts=f->starts;
+}
+
+/* Return the explicitly reopened handle, with the real effect verified. */
+static uint64_t finish_fault(fixture *f,pending_fault pending,fault_end end) {
     const bool committed=end!=FAULT_DISCONNECT;
     const char *control=required("TW_REDIS_FAULT_CONTROL");
-    const pending_fault pending=begin_fault(f,direct,committed);
     const uint64_t fault=pending.handle,op=pending.operation;
     const tw_db_bytes set_args[]={key,binary};
     uint8_t bytes[256];size_t n=request(bytes,sizeof bytes,TW_DB_SET,set_args,2);
@@ -285,6 +287,17 @@ static void qualify_fault(fixture *f,uint64_t direct,fault_end end) {
        the relay's guess. Neither case may rewrite the UNKNOWN receipt. */
     command(f,fresh,TW_DB_GET,&key,1,committed?binary_reply:nil_reply,
         committed?sizeof binary_reply:sizeof nil_reply);
+    return fresh;
+}
+
+static void qualify_fault(fixture *f,uint64_t direct,fault_end end) {
+    const bool committed=end!=FAULT_DISCONNECT;
+    uint64_t fault=open_alias(f,fault_alias,sizeof fault_alias);
+    pending_fault pending=arm_fault(f,fault,committed);
+    /* Same database owner, separate pool and real server response. */
+    command(f,direct,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    fault_still_running(f,&pending);
+    uint64_t fresh=finish_fault(f,pending,end);
     if(committed)command(f,fresh,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
     close_ok(f,fresh);
     command(f,direct,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
@@ -326,16 +339,29 @@ static void destroy(fixture *f,const pending_fault *pending) {
         assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
         fprintf(stderr,"Redis " ENGINE " shutdown: live WAIT cancelled and UNKNOWN retired before resource close\n");
     }
-    /* All native work drains before the checked logical closes. */
-    const unsigned handles=pending?2u:1u;
+    /* SQL children must retire before their parents. Redis is an
+       independent leaf; do not impose ordering on independent resources. */
+    const unsigned handles=pending?4u:1u;
+    unsigned redis_closed=0,sql_closed=0;
+    const tw_db_kind sql_order[]={TW_DB_CURSOR,TW_DB_TRANSACTION,TW_DB_SQL};
     for(unsigned i=0;i<handles;++i) {
         assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
-            action.kind==TW_DB_SHUTDOWN_DISPATCH&&action.work.native_kind==TW_DB_REDIS);
+            action.kind==TW_DB_SHUTDOWN_DISPATCH&&action.work.request.opcode==TW_DB_CLOSE);
+        const tw_db_kind kind=action.work.native_kind;
+        if(kind==TW_DB_REDIS) {
+            assert(redis_closed==0u);
+            ++redis_closed;
+        } else {
+            assert(pending&&sql_closed<sizeof sql_order/sizeof sql_order[0]&&
+                kind==sql_order[sql_closed]);
+            ++sql_closed;
+        }
         assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&action.kind==TW_DB_SHUTDOWN_WAIT);
         deliver(&f->worker,&f->wake);
         assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
             action.kind==TW_DB_SHUTDOWN_RETIRED&&action.receipt.outcome==TW_DB_SUCCESS);
     }
+    assert(redis_closed==1u&&sql_closed==(pending?3u:0u));
     assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&action.kind==TW_DB_SHUTDOWN_DONE);
     assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
     cflow_waitable wait=tw_db_worker_waitable(&f->worker);cflow_waitable_cancel(&wait);
@@ -377,7 +403,7 @@ static void mixed_storage(const char *driver,const char *filename,bool setup) {
     assert(orm_runtime_close(rt,&error)==ORM_STATUS_OK);orm_runtime_release(rt);
 }
 
-static void mixed_query(fixture *f,uint64_t owner,uint8_t id,bool exists) {
+static uint64_t mixed_cursor(fixture *f,uint64_t owner,uint8_t id,bool exists) {
     uint8_t req[sizeof sql_get];memcpy(req,sql_get,sizeof req);req[21]=id;
     uint64_t op=issue(f,TW_DB_QUERY,owner,req,sizeof req);
     check_bytes(&f->instance,op,exists?sql_metadata:sql_empty_metadata,
@@ -388,14 +414,51 @@ static void mixed_query(fixture *f,uint64_t owner,uint8_t id,bool exists) {
         check_bytes(&f->instance,op,sql_page,sizeof sql_page);
         single(&f->instance,DROP,op,TW_DB_OK);
     }
-    close_ok(f,cursor);
+    return cursor;
+}
+
+static void mixed_query(fixture *f,uint64_t owner,uint8_t id,bool exists) {
+    close_ok(f,mixed_cursor(f,owner,id,exists));
+}
+
+static uint64_t mixed_open(fixture *f) {
+    uint64_t op=issue(f,TW_DB_OPEN_SQL,0,local_alias,sizeof local_alias);
+    receipt(&f->instance,op,TW_DB_SUCCESS,0);
+    return take(&f->instance,op);
+}
+
+static uint64_t mixed_begin(fixture *f,uint64_t db) {
+    uint64_t op=issue(f,TW_DB_BEGIN,db,isolation,sizeof isolation);
+    receipt(&f->instance,op,TW_DB_SUCCESS,0);
+    return take(&f->instance,op);
+}
+
+static void mixed_insert(fixture *f,uint64_t tx,uint8_t id) {
+    uint8_t put[sizeof sql_put];memcpy(put,sql_put,sizeof put);put[21]=id;
+    uint64_t op=issue(f,TW_DB_EXECUTE,tx,put,sizeof put);
+    check_bytes(&f->instance,op,affected,sizeof affected);
+    single(&f->instance,DROP,op,TW_DB_OK);
+}
+
+static pending_fault begin_mixed_shutdown(fixture *f) {
+    uint64_t db=mixed_open(f);
+    uint64_t tx=mixed_begin(f,db);
+    mixed_insert(f,tx,9);
+    uint64_t fault=open_alias(f,fault_alias,sizeof fault_alias);
+    pending_fault pending=arm_fault(f,fault,true);
+    /* Keep the fetched child snapshot and uncommitted transaction live. */
+    assert(mixed_cursor(f,tx,9,true));
+    assert(submit(&f->instance,TW_DB_CLOSE,tx,NULL,0,TW_DB_BUSY)==0);
+    assert(submit(&f->instance,TW_DB_CLOSE,db,NULL,0,TW_DB_BUSY)==0);
+    fault_still_running(f,&pending);
+    return pending;
 }
 
 static void qualify_mixed(fixture *f,uint64_t redis) {
-    uint64_t op=issue(f,TW_DB_OPEN_SQL,0,local_alias,sizeof local_alias);
-    receipt(&f->instance,op,TW_DB_SUCCESS,0);
-    uint64_t db=take(&f->instance,op);
+    uint64_t db=mixed_open(f);
     assert(db!=redis);
+    /* The earlier detached mixed shutdown must have rolled back id 9. */
+    mixed_query(f,db,9,false);
     /* Both backends use local native slot 1, but the manager's alias and
        handle identity select exactly one backend; quota is aggregate. */
     assert(submit(&f->instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_LIMIT)==0);
@@ -404,21 +467,27 @@ static void qualify_mixed(fixture *f,uint64_t redis) {
     assert(submit(&f->instance,TW_DB_REDIS_COMMAND,db,req,n,TW_DB_INVALID_HANDLE)==0);
     assert(submit(&f->instance,TW_DB_QUERY,redis,sql_get,sizeof sql_get,TW_DB_INVALID_HANDLE)==0);
     assert(f->starts==before);
-    op=issue(f,TW_DB_BEGIN,db,isolation,sizeof isolation);receipt(&f->instance,op,TW_DB_SUCCESS,0);
-    uint64_t tx=take(&f->instance,op);
-    op=issue(f,TW_DB_EXECUTE,tx,sql_put,sizeof sql_put);
-    check_bytes(&f->instance,op,affected,sizeof affected);single(&f->instance,DROP,op,TW_DB_OK);
+    uint64_t tx=mixed_begin(f,db);
+    mixed_insert(f,tx,7);
     mixed_query(f,tx,7,true);
     const tw_db_bytes args[]={key,binary};
     command(f,redis,TW_DB_SET,args,2,ok_reply,sizeof ok_reply);
     command(f,redis,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    command(f,redis,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
+
+    /* The real Redis reply is withheld; SQL commits and reads back the
+       binary row before the Redis receipt is allowed to become terminal. */
+    pending_fault pending=arm_fault(f,redis,true);
+    mixed_query(f,tx,7,true);
     finish_ok(&f->bridge,&f->worker,&f->wake,&f->instance,tx,TW_DB_COMMIT);
     mixed_query(f,db,7,true);
-    op=issue(f,TW_DB_BEGIN,db,isolation,sizeof isolation);receipt(&f->instance,op,TW_DB_SUCCESS,0);
-    tx=take(&f->instance,op);
-    uint8_t put[sizeof sql_put];memcpy(put,sql_put,sizeof put);put[21]=8;
-    op=issue(f,TW_DB_EXECUTE,tx,put,sizeof put);
-    check_bytes(&f->instance,op,affected,sizeof affected);single(&f->instance,DROP,op,TW_DB_OK);
+    fault_still_running(f,&pending);
+    redis=finish_fault(f,pending,FAULT_CANCEL);
+    mixed_query(f,db,7,true);
+    fprintf(stderr,"Mixed " ENGINE ": SQLite COMMIT and QUERY/FETCH completed during real Redis WAIT; commit preserved after cancellation\n");
+
+    tx=mixed_begin(f,db);
+    mixed_insert(f,tx,8);
     finish_ok(&f->bridge,&f->worker,&f->wake,&f->instance,tx,TW_DB_ROLLBACK);
     mixed_query(f,db,8,false);
     command(f,redis,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
@@ -488,7 +557,8 @@ int main(void) {
     qualify_fault(&a,first,FAULT_DISCONNECT);
     qualify_fault(&a,first,FAULT_DEADLINE);
     command(&a,first,TW_DB_DEL,&hash,1,one_reply,sizeof one_reply);
-    const pending_fault pending=begin_fault(&a,first,true);
+    close_ok(&a,first); /* preserve the committed cache value */
+    const pending_fault pending=begin_mixed_shutdown(&a);
     destroy(&a,&pending);
     /* Only after the original instance and native runtime have completely
        drained, the host explicitly reopens its persistent namespace.
