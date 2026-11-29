@@ -850,3 +850,29 @@ loss directions must qualify in both existing live CTests. No timeout
 changes or new production policy. This is loss before *server execution*
 after client-local send, not evidence about a transport failure before
 CNet accepts or completes the write.
+
+## 20. M3c.4 released native async ORM results (#443)
+
+TurboDB 0.1.7 publishes the bounded dynamic materialization operation
+(`orm_query_start_async_result`, `orm_async_result_progress`,
+`orm_async_result_close`), sharing the existing row accumulator and native
+async cursor. Upstream #234/#235/#236 and release #237 qualified the source;
+producer CI #24 (46236560995) succeeded, including the real MySQL TLS CTest
+with concurrent progress, cancel/drain, dynamic metadata and deadline
+quarantine. Tag `deb8fa3cd84c4871859e4cde499e274e4e4bd1de` and producer
+`a591c70962d328a5088f619657fc7f233161d402` share tree
+`f050f95c33aa702268140a0dc04440b799badcf8`. All seven archive sizes/digests
+and the release manifest digest are locked from the published release API.
+The existing restore path verifies downloaded bytes. Other SDKs are unchanged.
+
+This dependency cutover requalifies the existing synchronous SQL provider
+and all M3b timeout/loss/cancellation regressions against 0.1.7; it does not
+yet claim native async execution from a Wasm guest. M3c.5 requires a
+production delayed single-owner CFlow scheduler (qigao/cmeta#1360) and a
+bounded owner composition that retains the same native query/connection
+thread through start, WAIT progress, cancellation and potentially blocking
+close. Never move an active native session across threads or call its drain
+from the Wasm execution owner. No private scheduler, virtual test clock,
+parallel public guest API, automatic retry, or synchronous fallback. Once
+qualified, migrate the selected nontransactional MySQL QUERY path directly;
+transaction control retains its distinct serialized ownership contract.
