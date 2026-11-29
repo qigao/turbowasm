@@ -82,6 +82,14 @@ jobs:
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/build/ccache" >> "$GITHUB_ENV"
           echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
           echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+      - name: Generate database Component from shipped WIT
+        if: inputs.profile == 'linux-clang-x64' && inputs.tests
+        run: |
+          set -euo pipefail
+          tool="$(bash cmake/ci/download-wasm-tools.sh "$RUNNER_TEMP/wasm-tools")"
+          out="$GITHUB_WORKSPACE/build/database-toolchain"
+          bash cmake/ci/database-component-toolchain.sh "$tool" "$out"
+          echo "TW_DB_COMPONENT_TOOLCHAIN_PATH=$out/client.component.wasm" >> "$GITHUB_ENV"
       - name: Configure complete graph
         run: |
           set -euo pipefail
@@ -162,4 +170,5 @@ jobs:
             build/llvm-native-asan-ubsan-user/Testing/Temporary
             build/llvm-native-asan-ubsan-user/database-sanitizer-ctest.xml
             build/llvm-native-asan-ubsan-user/redis-ctest.xml
+            build/database-toolchain
           if-no-files-found: warn

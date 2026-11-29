@@ -1,6 +1,7 @@
 #include "component_exec.h"
 
 #include "instance_internal.h"
+#include "link_internal.h"
 #include "execution_internal.h"
 #include "component_endpoint_builtin.h"
 #include "runtime_alloc.h"
@@ -1196,7 +1197,15 @@ static turbowasm_status define_inline_provider(
         host_function = NULL;
         host_context = NULL;
 
-        if (function->kind ==
+        if(function->kind==TURBOWASM_COMPONENT_EXEC_CORE_FUNCTION_INSTANCE) {
+            if(function->instance_index>=exec->core_instance_count)return TURBOWASM_MALFORMED_MODULE;
+            name.bytes=export_desc->name.bytes;
+            name.size=export_desc->name.size;
+            turbowasm_status status=turbowasm_linker_define_function_alias(linker,module_name,name,
+                &exec->core_instances[function->instance_index],function->function_index);
+            if(status!=TURBOWASM_OK)return status;
+            continue;
+        } else if (function->kind ==
                 TURBOWASM_COMPONENT_EXEC_CORE_FUNCTION_RESOURCE_BUILTIN) {
             const turbowasm_component_exec_resource_builtin_context *context;
 

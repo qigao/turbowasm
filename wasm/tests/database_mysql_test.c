@@ -584,7 +584,7 @@ int main(void) {
        The separate CI server oracle verifies the additional committed row. */
     qualify_component_guest(&policy,&cap,&composition,database_component_mysql_bytes,
         sizeof database_component_mysql_bytes,"run",DATABASE_COMPONENT_MYSQL_WAITS,
-        DATABASE_COMPONENT_MYSQL_FAILED,DATABASE_COMPONENT_MYSQL_RUN_CORE_INDEX);
+        DATABASE_COMPONENT_MYSQL_FAILED);
 #endif
     return 0;
 }

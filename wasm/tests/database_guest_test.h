@@ -247,7 +247,7 @@ static inline unsigned component_retire_receipts(tw_db_bridge *bridge,const tw_d
 }
 static inline void qualify_component_guest(const tw_db_policy *grants,const tw_db_capacity *limits,
     const tw_db_native_config *composition,const uint8_t *bytes,size_t length,
-    const char *entry,unsigned expected_parks,unsigned expected_failed,uint32_t relay_function) {
+    const char *entry,unsigned expected_parks,unsigned expected_failed) {
     tw_db_native native={0};tw_db_worker worker={0};tw_db_bridge bridge={0};tw_db_dispatch dispatch={0};
     const tw_db_worker_config wc={limits->operations,limits->result_bytes,16384,UINT64_C(30000000000),tw_db_native_step,&native};
     assert(tw_db_native_init(&native,grants,composition)==TW_DB_OK);
@@ -270,8 +270,6 @@ static inline void qualify_component_guest(const tw_db_policy *grants,const tw_d
         assert(turbowasm_mir_backend_create(&backend)==TURBOWASM_OK);
         assert(turbowasm_jit_instance_attach_backend(impl->exec.core_instances[i].impl,&backend,1)==TURBOWASM_OK);
     }
-#else
-    (void)relay_function;
 #endif
     assert(tw_db_component_bind(&bridge,&instance)==TW_DB_OK);
     wake_signal wake={0};sync_mutex_init(&wake.mutex);sync_cond_init(&wake.cond);
@@ -299,11 +297,21 @@ static inline void qualify_component_guest(const tw_db_policy *grants,const tw_d
     retired+=component_retire_receipts(&bridge,limits,&failed,expected_failed);
     assert(retired==expected_parks&&failed==expected_failed&&impl->exec.resource_table.live_count==0);
 #ifdef TW_DB_TEST_MIR
-    /* The two-module fixtures use memory/realloc in instance 0, import
-       aggregation in instance 1, and the actual guest relay in instance 2. */
-    assert(impl->exec.core_instance_count==3);
-    turbowasm_instance_impl *relay=impl->exec.core_instances[2].impl;
-    assert(relay&&relay->jit_functions[relay_function].state==TURBOWASM_JIT_COMPILED);
+    /* Resolve the exact canon-lift export instead of assuming the hand-
+       encoded two-module topology. Standard componentize adds shim/fixup
+       modules. The actual guest function must compile under MIR. */
+    const turbowasm_component_core_call_adapter *adapter=NULL;
+    for(uint32_t i=0;i<impl->exec.binary->export_count;++i) {
+        const turbowasm_component_export *export_desc=&impl->exec.binary->exports[i];
+        if(export_desc->kind!=TURBOWASM_COMPONENT_EXTERN_FUNCTION||
+            export_desc->name.size!=name.size||memcmp(export_desc->name.bytes,name.bytes,name.size))continue;
+        uint32_t index=impl->exec.function_adapter_indices[export_desc->item_index];
+        assert(index<impl->exec.adapter_count&&adapter==NULL);
+        adapter=&impl->exec.functions[index];
+    }
+    assert(adapter&&adapter->instance&&adapter->instance->impl);
+    turbowasm_instance_impl *relay=adapter->instance->impl;
+    assert(relay->jit_functions[adapter->function_index].state==TURBOWASM_JIT_COMPILED);
 #endif
     tw_db_bridge_stop(&bridge);
     turbowasm_component_instance_destroy(&instance);

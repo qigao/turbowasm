@@ -439,10 +439,22 @@ int main(void) {
 #endif
 #ifdef TW_DB_TEST_COMPONENT
     qualify_component_guest(&policy,&cap,&composition,database_component_sqlite_bytes,
-        sizeof database_component_sqlite_bytes,"run",17,0,DATABASE_COMPONENT_SQLITE_RUN_CORE_INDEX);
+        sizeof database_component_sqlite_bytes,"run",17,0);
     /* A fresh trusted connection after native join proves commit persisted
        and both explicit rollback and the original Core shutdown rollback did not. */
     host_database(driver,filename,false,3);
+#ifdef TW_DB_COMPONENT_TOOLCHAIN_PATH
+    /* Execute the unmodified component emitted by the pinned toolchain from
+       the installed-source WIT, not the hand-encoded regression. */
+    FILE *client=fopen(TW_DB_COMPONENT_TOOLCHAIN_PATH,"rb");assert(client);
+    assert(fseek(client,0,SEEK_END)==0);long length=ftell(client);assert(length>0);
+    assert(fseek(client,0,SEEK_SET)==0);
+    uint8_t *bytes=malloc((size_t)length);assert(bytes);
+    assert(fread(bytes,1,(size_t)length,client)==(size_t)length);assert(fclose(client)==0);
+    qualify_component_guest(&policy,&cap,&composition,bytes,(size_t)length,"run",6,0);
+    free(bytes);
+    host_database(driver,filename,false,3);
+#endif
 #endif
     assert(remove(filename)==0);
 #ifdef _WIN32
