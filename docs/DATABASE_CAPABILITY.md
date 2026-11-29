@@ -737,3 +737,33 @@ MYSQL_ENABLE_FAULT_INJECTION drop-COMMIT-ack hook is test-build-only,
 not available from the released production driver. M3b subsequent gates
 must prove real native timeout, transport loss/COMMIT_UNKNOWN, checked
 cleanup and no replay; native asynchronous query progress is also open.
+
+## 17. M3b.2 native MySQL delayed-response timeout qualification (#443)
+
+Use a host-installed read-only named SELECT with two bounded I64 parameters
+(the fixture row ID and server-side SLEEP duration) on the existing restricted
+TLS reader alias. A zero-delay invocation must return the same typed row
+before and after the failure. Request a 20-second server delay while the
+released driver's I/O timeout is 4 seconds and the worker deadline is 30
+seconds. No test callback pause, guest cancellation, artificial transport
+error, or alternate provider is used for the timed invocation.
+
+Require OUTCOME_UNKNOWN with zero bytes and no cursor, exactly one native
+query entry, no worker interruption, and a measured provider duration between
+1 and 12 seconds (the existing owner wait watchdog is still 10 seconds).
+The timing window is a behavioral deadline gate, not a guarantee of exact
+wall-clock precision or a distinct MySQL-native error code: TurboDB maps
+session timeout and other transport failures to ORM connection errors. Reject
+instant failures and successful delayed results; the identical zero-delay
+control is mandatory. Keep the conservative result classification, explicit
+quarantine and no replay. An independent connection must still query the
+known row. Checked close must retire the failed logical connection, make
+its token stale, and allow a fresh connection to the same alias with a
+successful zero-delay query.
+
+Both existing mysql-live CTests (interpreter and MIR) exercise this with the
+released v0.1.5 driver on Linux x64. The independent committed-row oracle
+is unchanged. No additional CI workflow, dependency, or production timeout
+policy is introduced. This does not qualify a write whose acknowledgement
+is lost, in-transaction transport failure, server-side query cancellation,
+or a hard end-to-end worker deadline. Those require separate evidence.
