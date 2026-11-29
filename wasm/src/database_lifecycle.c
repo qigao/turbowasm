@@ -1,9 +1,9 @@
-#include "database_lifecycle.h"
+#include "database_lifecycle_internal.h"
 #include "database_policy.h"
 #include "runtime_alloc.h"
 #include <string.h>
 
-enum slot_state { SLOT_FREE, SLOT_RESERVED, SLOT_HELD, SLOT_LIVE, SLOT_QUARANTINED };
+enum slot_state { SLOT_FREE, SLOT_RESERVED, SLOT_HELD, SLOT_LIVE, SLOT_QUARANTINED, SLOT_CONSUMED };
 #define NO_SLOT SIZE_MAX
 
 typedef struct resource_slot {
@@ -32,6 +32,7 @@ typedef struct manager_impl {
     uint8_t *requests, *results;
     size_t resource_count;
     uint64_t next_token, shutdown_close, shutdown_resource;
+    uint32_t guest_token_ceiling; /* zero: existing full-width Core ABI */
     bool stopped;
 } manager_impl;
 
@@ -76,6 +77,14 @@ tw_db_status tw_db_manager_init(tw_db_manager *manager,
     return TW_DB_OK;
 }
 
+tw_db_status tw_db_manager_component_tokens(tw_db_manager *manager,uint32_t ceiling) {
+    manager_impl *p=manager->impl;
+    if(!ceiling)return TW_DB_INVALID_REQUEST;
+    if(p->stopped||p->next_token!=1u||p->guest_token_ceiling)return TW_DB_WRONG_STATE;
+    p->guest_token_ceiling=ceiling;
+    return TW_DB_OK;
+}
+
 void tw_db_manager_stop(tw_db_manager *manager) {
     ((manager_impl *)manager->impl)->stopped=true;
 }
@@ -94,7 +103,7 @@ tw_db_status tw_db_manager_destroy(tw_db_manager *manager) {
 static size_t find_resource(const manager_impl *p,uint64_t token) {
     if (token) for(size_t i=0;i<p->resource_count;++i) {
         const resource_slot *r=&p->resources[i];
-        if (r->token==token && (r->state==SLOT_LIVE||r->state==SLOT_QUARANTINED))
+        if (r->token==token && (r->state==SLOT_LIVE||r->state==SLOT_QUARANTINED||r->state==SLOT_CONSUMED))
             return i;
     }
     return NO_SLOT;
@@ -104,6 +113,22 @@ static size_t find_operation(const manager_impl *p,uint64_t token) {
     if (token) for(size_t i=0;i<p->capacity.operations;++i)
         if (p->operations[i].token==token) return i;
     return NO_SLOT;
+}
+
+tw_db_status tw_db_manager_check_resource(tw_db_manager *manager,uint64_t token,tw_db_kind kind) {
+    manager_impl *p=manager->impl;
+    size_t i=find_resource(p,token);
+    return i!=NO_SLOT&&p->resources[i].kind==kind&&!p->resources[i].relinquished
+        ? TW_DB_OK:TW_DB_INVALID_HANDLE;
+}
+
+tw_db_status tw_db_manager_operation_opcode(tw_db_manager *manager,uint64_t token,tw_db_opcode *out) {
+    manager_impl *p=manager->impl;
+    size_t i=find_operation(p,token);
+    if(i==NO_SLOT||p->operations[i].relinquished||p->operations[i].discarding)
+        return TW_DB_INVALID_HANDLE;
+    *out=p->operations[i].request.opcode;
+    return TW_DB_OK;
 }
 
 static size_t free_operation(const manager_impl *p) {
@@ -162,7 +187,7 @@ static tw_db_status manager_submit(tw_db_manager *manager,
         ri=find_resource(p,owner);
         if (ri==NO_SLOT) return TW_DB_INVALID_HANDLE;
         const resource_slot *r=&p->resources[ri];
-        if (r->relinquished&&!cleanup) return TW_DB_INVALID_HANDLE;
+        if (r->state==SLOT_CONSUMED||(r->relinquished&&!cleanup)) return TW_DB_INVALID_HANDLE;
         if (r->active||r->children) return TW_DB_BUSY;
         if (r->state==SLOT_QUARANTINED&&opcode!=TW_DB_CLOSE)
             return TW_DB_WRONG_STATE;
@@ -178,15 +203,19 @@ static tw_db_status manager_submit(tw_db_manager *manager,
     tw_db_kind kind=produced_kind(opcode);
     size_t child=NO_SLOT;
     if (kind!=TW_DB_NONE) child=free_resource(p,kind);
-    /* Keep zero reserved as invalid; stop before counter wrap. */
+    /* Reserve both public IDs before native work. Internal close/discard
+       may continue above the guest ceiling and must never truncate or wrap. */
     uint64_t ids=kind==TW_DB_NONE?1:2;
-    if ((kind!=TW_DB_NONE&&child==NO_SLOT)||p->next_token>UINT64_MAX-ids) {
+    uint64_t ceiling=cleanup||!p->guest_token_ceiling
+        ? UINT64_MAX-UINT64_C(1):p->guest_token_ceiling;
+    if ((kind!=TW_DB_NONE&&child==NO_SLOT)||ids>ceiling||
+        p->next_token>ceiling-ids+1u) {
         if(size) memset(copy,0,size);
         return TW_DB_LIMIT;
     }
     operation_slot *o=&p->operations[oi];
     *o=(operation_slot){.token=p->next_token,.dispatch_token=p->next_token,.state=TW_DB_ADMITTED,
-        .request=q,.owner=ri,.produced=child,.request_size=size};
+        .request=q,.owner=ri,.produced=child,.request_size=size,.relinquished=cleanup};
     ++p->next_token;
     if (ri!=NO_SLOT) p->resources[ri].active=true;
     if (child!=NO_SLOT) {
@@ -233,6 +262,21 @@ static void retire_resource(manager_impl *p,size_t index) {
     *r=(resource_slot){0};
 }
 
+/* COMMIT/ROLLBACK/CLOSE retire the native identity and parent pin.
+ * A Component logical owner may still exist; keep only its kind/token in
+ * the same bounded slot until canonical drop. Core handles retire as before. */
+static void consume_resource(manager_impl *p,size_t index) {
+    resource_slot *r=&p->resources[index];
+    if(!p->guest_token_ceiling||p->stopped||r->relinquished) {
+        retire_resource(p,index);
+        return;
+    }
+    if(r->parent!=NO_SLOT)--p->resources[r->parent].children;
+    r->parent=NO_SLOT;
+    r->native=0;
+    r->state=SLOT_CONSUMED;
+}
+
 static void quarantine(manager_impl *p,size_t index) {
     while(index!=NO_SLOT) {
         resource_slot *r=&p->resources[index];
@@ -256,7 +300,7 @@ static void finish(manager_impl *p,operation_slot *o,tw_db_outcome outcome,
     if(o->owner!=NO_SLOT) {
         size_t i=o->owner;
         p->resources[i].active=false;
-        if(outcome==TW_DB_SUCCESS&&consumes(o->request.opcode)) retire_resource(p,i);
+        if(outcome==TW_DB_SUCCESS&&consumes(o->request.opcode)) consume_resource(p,i);
         else if(outcome==TW_DB_OUTCOME_UNKNOWN) quarantine(p,i);
         o->owner=NO_SLOT;
     }
@@ -451,7 +495,8 @@ tw_db_status tw_db_manager_relinquish_resource(tw_db_manager *manager,uint64_t t
     size_t i=find_resource(p,token);
     if(i==NO_SLOT||p->resources[i].kind!=kind||p->resources[i].relinquished)
         return TW_DB_INVALID_HANDLE;
-    p->resources[i].relinquished=true;
+    if(p->resources[i].state==SLOT_CONSUMED)retire_resource(p,i);
+    else p->resources[i].relinquished=true;
     return TW_DB_OK;
 }
 
@@ -540,6 +585,7 @@ static tw_db_status manager_cleanup_next(tw_db_manager *manager,tw_db_shutdown_a
     for(size_t i=0;i<p->resource_count;++i) {
         resource_slot *r=&p->resources[i];
         if(r->state==SLOT_FREE||(!shutdown&&!r->relinquished)) continue;
+        if(r->state==SLOT_CONSUMED){retire_resource(p,i);continue;}
         remaining=true;
         if((r->state!=SLOT_LIVE&&r->state!=SLOT_QUARANTINED)||r->children||r->active)
             continue;

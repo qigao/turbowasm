@@ -1,19 +1,7 @@
-#include "database_bridge.h"
+#include "database_bridge_internal.h"
 #include "database_policy.h"
 #include "runtime_alloc.h"
 #include <string.h>
-
-typedef struct bridge_impl {
-    tw_db_manager manager;
-    tw_db_dispatch dispatch;
-    const void *instance_identity;
-    void *execution_identity;
-    uint8_t *scratch;
-    size_t request_capacity,result_capacity;
-    bool bound,stopped,detached,inside_resume,notified;
-    uint64_t waiting;
-    turbowasm_host_wait wait;
-} bridge_impl;
 
 tw_db_status tw_db_bridge_init(tw_db_bridge *bridge,const tw_db_policy *policy,
     const tw_db_capacity *capacity,const tw_db_dispatch *dispatch) {
@@ -55,11 +43,53 @@ static bool authorized(bridge_impl *p,turbowasm_host_call *call) {
         caller->impl==p->instance_identity;
 }
 
-static void cancel(tw_db_bridge *b,uint64_t operation,tw_db_status *out) {
+tw_db_status tw_db_bridge_cancel_request(tw_db_bridge *b,uint64_t operation) {
     bridge_impl *p=b->impl;
     bool notify=false;
-    *out=tw_db_manager_cancel(&p->manager,operation,&notify);
-    if (*out==TW_DB_OK&&notify) p->dispatch.cancel(p->dispatch.context,b,operation);
+    tw_db_status status=tw_db_manager_cancel(&p->manager,operation,&notify);
+    if(status==TW_DB_OK&&notify)p->dispatch.cancel(p->dispatch.context,b,operation);
+    return status;
+}
+
+turbowasm_status tw_db_bridge_submit_request(tw_db_bridge *bridge,uint64_t owner,uint32_t opcode,
+    const uint8_t *bytes,size_t size,uint64_t *out_operation,tw_db_status *out_status) {
+    bridge_impl *p=bridge->impl;
+    uint64_t operation=0;
+    tw_db_status s=tw_db_manager_submit(&p->manager,owner,opcode,bytes,size,&operation);
+    if(s==TW_DB_OK) {
+        tw_db_work work;
+        s=tw_db_manager_start(&p->manager,operation,&work);
+        if(s!=TW_DB_OK)return TURBOWASM_INVALID_ARGUMENT;
+        p->dispatch.start(p->dispatch.context,bridge,&work);
+    }
+    *out_operation=operation;*out_status=s;
+    return TURBOWASM_OK;
+}
+
+turbowasm_status tw_db_bridge_await_request(tw_db_bridge *bridge,turbowasm_host_call *call,
+    uint64_t operation,tw_db_operation_state *out_state,tw_db_status *out_status) {
+    bridge_impl *p=bridge->impl;
+    tw_db_operation_state state=0;
+    tw_db_status s=tw_db_manager_poll(&p->manager,operation,&state);
+    if(s!=TW_DB_OK||state==TW_DB_TERMINAL) {
+        *out_state=state;*out_status=s;return TURBOWASM_OK;
+    }
+    if(!p->inside_resume||!p->execution_identity||!turbowasm_host_call_can_wait(call)) {
+        *out_status=TW_DB_UNSUPPORTED;return TURBOWASM_OK;
+    }
+    if(p->waiting){*out_status=TW_DB_BUSY;return TURBOWASM_OK;}
+    p->waiting=operation;p->notified=false;
+    int completion=0;
+    turbowasm_status status=turbowasm_host_call_wait(call,(uintptr_t)p,&p->wait,&completion);
+    p->waiting=0;p->wait=(turbowasm_host_wait){0};p->notified=false;
+    if(status!=TURBOWASM_OK) {
+        (void)tw_db_bridge_cancel_request(bridge,operation);
+        /* Cancellation is notification, not a terminal drain proof. */
+        return status;
+    }
+    s=tw_db_manager_poll(&p->manager,operation,&state);
+    if(s!=TW_DB_OK||state!=TW_DB_TERMINAL)return TURBOWASM_INVALID_ARGUMENT;
+    *out_state=state;*out_status=TW_DB_OK;return TURBOWASM_OK;
 }
 
 tw_db_status tw_db_bridge_complete(tw_db_bridge *bridge,uint64_t operation,
@@ -133,17 +163,29 @@ tw_db_manager *tw_db_bridge_cleanup_manager(tw_db_bridge *bridge) {
     return p->detached?&p->manager:NULL;
 }
 
-tw_db_status tw_db_bridge_shutdown_step(tw_db_bridge *bridge,tw_db_shutdown_action *out) {
+static tw_db_status bridge_cleanup_step(tw_db_bridge *bridge,tw_db_shutdown_action *out,bool shutdown) {
     bridge_impl *p=bridge->impl;
-    if(!p->detached||p->inside_resume||p->execution_identity||p->waiting)
-        return TW_DB_WRONG_STATE;
-    tw_db_status s=tw_db_manager_shutdown_next(&p->manager,out);
-    if(s!=TW_DB_OK) return s;
+    tw_db_status s=shutdown?tw_db_manager_shutdown_next(&p->manager,out):
+        tw_db_manager_cleanup_next(&p->manager,out);
+    if(s!=TW_DB_OK)return s;
     if(out->kind==TW_DB_SHUTDOWN_CANCEL)
         p->dispatch.cancel(p->dispatch.context,bridge,out->operation);
     else if(out->kind==TW_DB_SHUTDOWN_DISPATCH)
         p->dispatch.start(p->dispatch.context,bridge,&out->work);
     return TW_DB_OK;
+}
+
+tw_db_status tw_db_bridge_cleanup_step(tw_db_bridge *bridge,tw_db_shutdown_action *out) {
+    bridge_impl *p=bridge->impl;
+    if(!p->bound||p->stopped||p->detached||p->inside_resume)return TW_DB_WRONG_STATE;
+    return bridge_cleanup_step(bridge,out,false);
+}
+
+tw_db_status tw_db_bridge_shutdown_step(tw_db_bridge *bridge,tw_db_shutdown_action *out) {
+    bridge_impl *p=bridge->impl;
+    if(!p->detached||p->inside_resume||p->execution_identity||p->waiting)
+        return TW_DB_WRONG_STATE;
+    return bridge_cleanup_step(bridge,out,true);
 }
 
 tw_db_status tw_db_bridge_destroy(tw_db_bridge *bridge) {
@@ -192,18 +234,11 @@ DB_CALLBACK(submit);
     turbowasm_status status=turbowasm_host_call_memory_read64(call,0,
         (uint64_t)args[2].as.i64,p->scratch,(size_t)length,trap);
     if(status!=TURBOWASM_OK) return status;
-    uint64_t operation=0;
-    tw_db_status s=tw_db_manager_submit(&p->manager,(uint64_t)args[1].as.i64,
-        (uint32_t)args[0].as.i32,p->scratch,(size_t)length,&operation);
-    if(length) memset(p->scratch,0,(size_t)length);
-    if(s==TW_DB_OK) {
-        tw_db_work work;
-        /* No failure is expected after successful reservation; propagate an
-           invariant violation rather than reporting an unsubmitted success. */
-        s=tw_db_manager_start(&p->manager,operation,&work);
-        if(s!=TW_DB_OK) return TURBOWASM_INVALID_ARGUMENT;
-        p->dispatch.start(p->dispatch.context,bridge,&work);
-    }
+    uint64_t operation=0;tw_db_status s;
+    status=tw_db_bridge_submit_request(bridge,(uint64_t)args[1].as.i64,(uint32_t)args[0].as.i32,
+        p->scratch,(size_t)length,&operation,&s);
+    if(length)memset(p->scratch,0,(size_t)length);
+    if(status!=TURBOWASM_OK)return status;
     pair64(r,count,s,operation);return TURBOWASM_OK;
 }
 DB_CALLBACK(poll);
@@ -214,26 +249,9 @@ DB_CALLBACK(poll);
 }
 DB_CALLBACK(await_operation);
     if(!authorized(p,call)) {pair32(r,count,TW_DB_DENIED,0);return TURBOWASM_OK;}
-    uint64_t operation=(uint64_t)args[0].as.i64;
-    tw_db_operation_state state=0;
-    tw_db_status s=tw_db_manager_poll(&p->manager,operation,&state);
-    if(s!=TW_DB_OK||state==TW_DB_TERMINAL) {pair32(r,count,s,state);return TURBOWASM_OK;}
-    if(!p->inside_resume||!p->execution_identity||!turbowasm_host_call_can_wait(call)) {
-        pair32(r,count,TW_DB_UNSUPPORTED,0);return TURBOWASM_OK;
-    }
-    if(p->waiting) {pair32(r,count,TW_DB_BUSY,0);return TURBOWASM_OK;}
-    p->waiting=operation; p->notified=false;
-    int completion=0;
-    turbowasm_status status=turbowasm_host_call_wait(call,(uintptr_t)p,&p->wait,&completion);
-    p->waiting=0;p->wait=(turbowasm_host_wait){0};p->notified=false;
-    if(status!=TURBOWASM_OK) {
-        cancel(bridge,operation,&s);
-        /* The retained callback is unwound, but the independent operation
-           still owns native work until the host observes its terminal drain. */
-        return status;
-    }
-    s=tw_db_manager_poll(&p->manager,operation,&state);
-    if(s!=TW_DB_OK||state!=TW_DB_TERMINAL) return TURBOWASM_INVALID_ARGUMENT;
+    tw_db_operation_state state=0;tw_db_status s;
+    turbowasm_status status=tw_db_bridge_await_request(bridge,call,(uint64_t)args[0].as.i64,&state,&s);
+    if(status!=TURBOWASM_OK)return status;
     pair32(r,count,s,state);return TURBOWASM_OK;
 }
 DB_CALLBACK(receipt);
@@ -267,7 +285,7 @@ DB_CALLBACK(take_resource);
 }
 DB_CALLBACK(cancel_operation);
     tw_db_status s=TW_DB_DENIED;
-    if(authorized(p,call))cancel(bridge,(uint64_t)args[0].as.i64,&s);
+    if(authorized(p,call))s=tw_db_bridge_cancel_request(bridge,(uint64_t)args[0].as.i64);
     reply(r,count,s);return TURBOWASM_OK;
 }
 DB_CALLBACK(drop_operation);

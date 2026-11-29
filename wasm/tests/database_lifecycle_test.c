@@ -1,4 +1,4 @@
-#include "database_lifecycle.h"
+#include "database_lifecycle_internal.h"
 #include "runtime_alloc.h"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -370,10 +370,69 @@ static void relinquished_resources_and_operations(void) {
     assert(tw_db_manager_destroy(&m)==TW_DB_OK);
 }
 
+
+static void component_token_budget_and_consumed_owners(void) {
+    tw_db_manager m={0};
+    assert(tw_db_manager_init(&m,&policy,&cap)==TW_DB_OK);
+    assert(tw_db_manager_component_tokens(&m,0)==TW_DB_INVALID_REQUEST);
+    assert(tw_db_manager_component_tokens(&m,5)==TW_DB_OK);
+    assert(tw_db_manager_component_tokens(&m,9)==TW_DB_WRONG_STATE);
+    uint64_t sql=open_sql(&m,100);
+    assert(sql==2);
+    uint64_t op=submit(&m,sql,TW_DB_BEGIN,zero,4);
+    assert(op==3);
+    tw_db_opcode code=TW_DB_CLOSE;
+    assert(tw_db_manager_operation_opcode(&m,op,&code)==TW_DB_OK&&code==TW_DB_BEGIN);
+    start(&m,op,100);complete(&m,op,TW_DB_SUCCESS,200,NULL,0);
+    uint64_t tx=take(&m,op);assert(tx==4);
+    assert(tw_db_manager_check_resource(&m,tx,TW_DB_TRANSACTION)==TW_DB_OK);
+    assert(tw_db_manager_check_resource(&m,tx,TW_DB_CURSOR)==TW_DB_INVALID_HANDLE);
+    op=submit(&m,tx,TW_DB_COMMIT,NULL,0);assert(op==5);
+    start(&m,op,200);complete(&m,op,TW_DB_SUCCESS,0,NULL,0);
+    /* Native transaction consumed, but its Component own remains valid for
+       canonical drop only. It no longer pins the parent. */
+    assert(tw_db_manager_check_resource(&m,tx,TW_DB_TRANSACTION)==TW_DB_OK);
+    reject(&m,tx,TW_DB_ROLLBACK,NULL,0,TW_DB_INVALID_HANDLE);
+    assert(tw_db_manager_destroy(&m)==TW_DB_BUSY);
+    assert(tw_db_manager_relinquish_resource(&m,tx,TW_DB_TRANSACTION)==TW_DB_OK);
+    assert(tw_db_manager_check_resource(&m,tx,TW_DB_TRANSACTION)==TW_DB_INVALID_HANDLE);
+    assert(tw_db_manager_relinquish_resource(&m,tx,TW_DB_TRANSACTION)==TW_DB_INVALID_HANDLE);
+    assert(tw_db_manager_relinquish_operation(&m,op)==TW_DB_OK);
+    assert(tw_db_manager_operation_opcode(&m,op,&code)==TW_DB_INVALID_HANDLE&&code==TW_DB_BEGIN);
+    assert(cleanup_step(&m,TW_DB_SHUTDOWN_RETIRED).operation==op);
+    reject(&m,sql,TW_DB_EXECUTE,put,sizeof put,TW_DB_LIMIT);
+    assert(tw_db_manager_relinquish_resource(&m,sql,TW_DB_SQL)==TW_DB_OK);
+    tw_db_shutdown_action a=cleanup_step(&m,TW_DB_SHUTDOWN_DISPATCH);
+    assert(a.operation==6&&a.work.operation==6&&a.work.native_owner==100);
+    assert(tw_db_manager_operation_opcode(&m,a.operation,&code)==TW_DB_INVALID_HANDLE);
+    complete(&m,a.operation,TW_DB_SUCCESS,0,NULL,0);
+    cleanup_step(&m,TW_DB_SHUTDOWN_RETIRED);
+    cleanup_step(&m,TW_DB_SHUTDOWN_DONE);
+    assert(tw_db_manager_destroy(&m)==TW_DB_OK);
+
+    /* Exhausted public ID space must not prevent native discard of a late
+       untaken owner. The internal completion identity remains full width. */
+    assert(tw_db_manager_init(&m,&policy,&cap)==TW_DB_OK);
+    assert(tw_db_manager_component_tokens(&m,2)==TW_DB_OK);
+    op=submit(&m,0,TW_DB_OPEN_REDIS,cache,sizeof cache);
+    start(&m,op,0);
+    assert(tw_db_manager_relinquish_operation(&m,op)==TW_DB_OK);
+    assert(cleanup_step(&m,TW_DB_SHUTDOWN_CANCEL).operation==op);
+    complete(&m,op,TW_DB_SUCCESS,301,NULL,0);
+    a=cleanup_step(&m,TW_DB_SHUTDOWN_DISPATCH);
+    assert(a.operation==op&&a.work.operation==3&&a.work.native_owner==301);
+    assert(tw_db_manager_complete(&m,a.work.operation,TW_DB_SUCCESS,0,NULL,0)==TW_DB_OK);
+    cleanup_step(&m,TW_DB_SHUTDOWN_RETIRED);
+    cleanup_step(&m,TW_DB_SHUTDOWN_DONE);
+    reject(&m,0,TW_DB_OPEN_SQL,local,sizeof local,TW_DB_LIMIT);
+    assert(tw_db_manager_destroy(&m)==TW_DB_OK);
+}
+
 int main(void) {
     reservation_and_receipts();
     dependencies_and_quarantine();
     relinquished_resources_and_operations();
+    component_token_budget_and_consumed_owners();
     drain_and_quota();
     owned_policy();
     allocation_faults();

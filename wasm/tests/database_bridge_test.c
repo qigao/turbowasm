@@ -1,4 +1,4 @@
-#include "database_bridge.h"
+#include "database_bridge_internal.h"
 #include "fixtures/database_bridge.h"
 #ifdef TW_DB_TEST_MIR
 #include "instance_internal.h"
@@ -450,10 +450,40 @@ static void test_shutdown_close_failure(void) {
     assert(f.provider.closes==1&&tw_db_bridge_destroy(&f.bridge)==TW_DB_OK);
 }
 
+static void test_live_cleanup_dispatch(void) {
+    cleanup_fixture f={0};cleanup_init(&f,2);
+    bridge_impl *bridge=f.bridge.impl;
+    probe *p=&f.provider;
+    p->defer=true;
+    uint64_t op=submit(&f.instance,TW_DB_OPEN_SQL,0,open_local,sizeof open_local,TW_DB_OK);
+    /* Simulate a canonical operation destructor at the same owner boundary.
+       No provider call until the host drives live cleanup. */
+    assert(tw_db_manager_relinquish_operation(&bridge->manager,op)==TW_DB_OK);
+    assert(p->starts==1&&p->cancels==0);
+    tw_db_shutdown_action a={0};
+    assert(tw_db_bridge_cleanup_step(&f.bridge,&a)==TW_DB_OK&&
+        a.kind==TW_DB_SHUTDOWN_CANCEL&&a.operation==op&&p->cancels==1);
+    assert(tw_db_bridge_cleanup_step(&f.bridge,&a)==TW_DB_OK&&a.kind==TW_DB_SHUTDOWN_WAIT);
+    finish(p,&f.bridge,TW_DB_SUCCESS,777,NULL,0);
+    assert(tw_db_bridge_cleanup_step(&f.bridge,&a)==TW_DB_OK&&a.kind==TW_DB_SHUTDOWN_DISPATCH);
+    assert(a.work.native_owner==777&&a.work.operation!=op&&p->closes==1&&p->starts==2);
+    assert(tw_db_bridge_cleanup_step(&f.bridge,&a)==TW_DB_OK&&a.kind==TW_DB_SHUTDOWN_WAIT);
+    finish(p,&f.bridge,TW_DB_SUCCESS,0,NULL,0);
+    assert(tw_db_bridge_cleanup_step(&f.bridge,&a)==TW_DB_OK&&a.kind==TW_DB_SHUTDOWN_RETIRED);
+    assert(tw_db_bridge_cleanup_step(&f.bridge,&a)==TW_DB_OK&&a.kind==TW_DB_SHUTDOWN_DONE);
+    p->defer=false;
+    (void)take_open(&f,TW_DB_OPEN_SQL,0,open_local,sizeof open_local);
+    cleanup_detach(&f);
+    step(&f,TW_DB_SHUTDOWN_DISPATCH);step(&f,TW_DB_SHUTDOWN_RETIRED);
+    step(&f,TW_DB_SHUTDOWN_DONE);
+    assert(p->closes==2&&p->cancels==1&&tw_db_bridge_destroy(&f.bridge)==TW_DB_OK);
+}
+
 int main(void) {
     test_bridge();
     test_guest_discard();
     test_shutdown_order();
+    test_live_cleanup_dispatch();
     test_shutdown_close_failure();
     return 0;
 }
