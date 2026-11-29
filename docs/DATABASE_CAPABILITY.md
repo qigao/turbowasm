@@ -1219,3 +1219,41 @@ request-loss retirements; MySQL keeps its four original gates.
 No production code, dependency or CI workflow change. Actual CI is
 required. MySQL+SQLite+Redis concurrent integration and parked guest
 execution interruption remain later gates.
+
+## 32. M5b.2 three actual backends on one guest owner (#445)
+
+M5b.1 #471 merged after Native CI #973 8/8, Spec #571 13/13,
+Linux 249/249, real MySQL interpreter/MIR 15.30/15.29 s and Redis
+interpreter/MIR 5.02/5.03 s. Ten real Redis fault gates passed.
+Keep the existing disposable MySQL TLS service running through the
+Redis CTests; no new service, account privilege, test target or job.
+Use its already verified persisted row 7 through the existing SELECT-only
+account, with the same CA and hostname checks. All existing fixtures
+retain their original two-connection limits and five-second worker
+deadline. The additional three-backend scenario uses four aggregate
+connections, three cursor credits, one transaction, four operations and
+a bounded twelve-second worker deadline. MySQL's native timeout remains
+four seconds. Both ORM groups and Redis share one admitted policy,
+manager, Worker and completion mailbox; their native slots can overlap
+numerically without altering the alias-based route.
+
+A second TLS MySQL reader observes the slow host-installed SELECT in
+the actual server PROCESSLIST (same account, no PROCESS grant), retaining
+its known binary snapshot. While that query is still RUNNING, the
+existing relay observes and discards the actual Redis SET response.
+Complete SQLite BEGIN/INSERT/QUERY/FETCH/ROLLBACK and verify the known
+committed row while both network operations remain RUNNING. Cancel the
+MySQL query twice and require UNKNOWN, no cursor, quarantined handle,
+while Redis remains pending; then cancel Redis twice using its original
+checked loss/reopen helper. Verify both transports retire, Redis's
+actual stored value, the re-opened MySQL read and reclaimed cursor credit,
+the retained observer snapshot's EOF, and SQLite's unchanged persisted
+row (including rollback of row 10). Explicitly close all SQL handles and
+drain the remaining Redis handle through shutdown. No effect replay,
+fallback, arbitrary SQL, synthetic server response or distributed
+transaction. Twelve real Redis gates (ten reply loss, two request loss)
+are required across interpreter and MIR; MySQL COMMIT audit is unchanged.
+The new gate qualifies independent native WAIT progress, not preemption
+of arbitrary synchronous database calls. Guest execution interruption
+and hostile instance isolation remain separate gates. No new CI result
+claimed.
