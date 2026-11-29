@@ -102,7 +102,7 @@ jobs:
         run: bash cmake/ci/mysql-live-setup.sh
       - name: Run real MySQL interpreter and MIR CTests
         if: inputs.profile == 'linux-clang-x64' && inputs.tests
-        run: ctest --test-dir "build/$CI_PRESET" -L mysql-live --output-on-failure --no-tests=error --output-junit mysql-ctest.xml
+        run: python3 cmake/ci/mysql-live-fault.py ctest --test-dir "build/$CI_PRESET" -L mysql-live --output-on-failure --no-tests=error --output-junit mysql-ctest.xml
       - name: Verify committed MySQL fixture rows
         if: inputs.profile == 'linux-clang-x64' && inputs.tests
         run: bash cmake/ci/mysql-live-verify.sh

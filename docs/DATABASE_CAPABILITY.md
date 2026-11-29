@@ -791,3 +791,34 @@ unchanged. No test skip, timeout adjustment, alternate provider, or
 production change is part of this requalification. Acceptance remains open
 until the new native CI and the real interpreter/MIR timeout and persistence
 oracle pass.
+
+## 18. M3b.3 actual lost COMMIT acknowledgement (#443)
+
+Extend both existing MySQL live CTests with a disposable, byte-transparent
+loopback TCP relay controlled by the native test host over a private Unix
+socket. It does not terminate TLS, parse SQL, modify the driver, or create
+synthetic receipts. The released production driver verifies the same
+MySQL certificate through the relay. A dedicated restricted writer account
+and named host-only alias identify the affected native sessions.
+
+Stage row 18 in a real transaction; prove transaction visibility and
+independent reader invisibility. Arm the relay on the sole active
+transaction connection before COMMIT. Forward client traffic unchanged
+and discard server traffic on that connection until checked close.
+Require positive forwarded and discarded byte counts, no new relay
+connections while armed, and retirement of the targeted socket. The
+guest must observe OUTCOME_UNKNOWN (zero bytes), reject replay, rollback
+and query on the quarantined transaction, and close transaction then
+connection successfully. Old handles become invalid; the direct reader
+must see the durable committed row and a new writer must remain usable.
+No guest cancellation or synthetic network receipt is involved.
+
+The independent direct MySQL oracle must see exactly committed IDs
+7, 11, 15, 17, 18 and no abandoned/cancelled/rolled-back IDs in both
+tables. The disposable server's general log independently records
+exactly two COMMIT queries on distinct fault-account native sessions
+and zero ROLLBACK queries from that account. The relay is a test fixture
+within the existing live CTest step, with no dependency install,
+production fault injection, extra workflow, or plaintext interception.
+It proves the committed-but-reply-lost case; failure before a command
+reaches the server and other in-transaction loss cases remain separate.
