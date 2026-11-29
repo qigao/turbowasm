@@ -97,6 +97,30 @@ jobs:
       - name: Run formal native CTests
         if: inputs.tests
         run: ctest --test-dir "build/$CI_PRESET" -LE 'mysql-live|redis-live' --output-on-failure --no-tests=error --output-junit ctest.xml
+      - name: Qualify database host memory and lifecycle under ASan/UBSan
+        if: inputs.profile == 'linux-clang-x64' && inputs.tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -euo pipefail
+          cmake --fresh --preset llvm-native-asan-ubsan-user \
+            -DBUILD_TESTS=ON -DTURBOWASM_ENABLE_MIR_JIT=ON \
+            -DTURBOWASM_ENABLE_WASI02_SOCKET_BACKEND=ON \
+            -DTURBOWASM_ENABLE_WASI_LITTLEFS_ADAPTER=ON \
+            "-DTURBOWASM_LITTLEFS_SOURCE_DIR=$GITHUB_WORKSPACE/build/littlefs" \
+            "-DCMAKE_PREFIX_PATH=$VCPKG_INSTALLED_DIR/$CI_TRIPLET"
+          cmake --build --preset llvm-native-asan-ubsan-user --target \
+            turbowasm_host_memory_copy_test \
+            turbowasm_database_admission_test turbowasm_database_admission_mir_test \
+            turbowasm_database_lifecycle_test \
+            turbowasm_database_bridge_test turbowasm_database_bridge_mir_test \
+            turbowasm_database_worker_test turbowasm_database_worker_mir_test \
+            turbowasm_database_sqlite_test turbowasm_database_sqlite_mir_test \
+            turbowasm_database_redis_test turbowasm_database_redis_mir_test
+          ctest --test-dir build/llvm-native-asan-ubsan-user \
+            -R '^turbowasm_(host_memory_copy_test|database_(admission|lifecycle|bridge|worker|sqlite)(_mir)?_test)$' \
+            --output-on-failure --no-tests=error --output-junit database-sanitizer-ctest.xml
       - name: Start disposable TLS MySQL fixture
         if: inputs.profile == 'linux-clang-x64' && inputs.tests
         run: bash cmake/ci/mysql-live-setup.sh
@@ -106,9 +130,14 @@ jobs:
       - name: Verify committed MySQL fixture rows
         if: inputs.profile == 'linux-clang-x64' && inputs.tests
         run: bash cmake/ci/mysql-live-verify.sh
-      - name: Run real Redis interpreter and MIR CTests
+      - name: Run real Redis interpreter and MIR CTests (release and ASan/UBSan)
         if: inputs.profile == 'linux-clang-x64' && inputs.tests
-        run: bash cmake/ci/redis-live.sh python3 cmake/ci/database-live-fault.py redis ctest --test-dir "build/$CI_PRESET" -L redis-live --output-on-failure --no-tests=error --output-junit redis-ctest.xml
+        run: |
+          bash cmake/ci/redis-live.sh bash -euc '
+            python3 cmake/ci/database-live-fault.py redis ctest --test-dir "build/$CI_PRESET" -L redis-live --output-on-failure --no-tests=error --output-junit redis-ctest.xml
+            ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+              python3 cmake/ci/database-live-fault.py redis ctest --test-dir build/llvm-native-asan-ubsan-user -L redis-live --output-on-failure --no-tests=error --output-junit redis-ctest.xml
+          '
       - name: Stop disposable MySQL fixture
         if: always() && inputs.profile == 'linux-clang-x64' && inputs.tests
         run: sudo systemctl stop mysql.service
@@ -130,4 +159,7 @@ jobs:
             build/${{ inputs.preset }}/ctest.xml
             build/${{ inputs.preset }}/mysql-ctest.xml
             build/${{ inputs.preset }}/redis-ctest.xml
+            build/llvm-native-asan-ubsan-user/Testing/Temporary
+            build/llvm-native-asan-ubsan-user/database-sanitizer-ctest.xml
+            build/llvm-native-asan-ubsan-user/redis-ctest.xml
           if-no-files-found: warn
