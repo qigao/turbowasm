@@ -53,6 +53,12 @@ tw_db_status tw_db_bridge_complete(tw_db_bridge *bridge,uint64_t operation,
 void tw_db_bridge_stop(tw_db_bridge *bridge);
 tw_db_status tw_db_bridge_detach(tw_db_bridge *bridge);
 tw_db_manager *tw_db_bridge_cleanup_manager(tw_db_bridge *bridge);
+/* Drive relinquished obligations while the guest remains bound. Call only
+ * on the owner, outside guest execution. CANCEL/DISPATCH are delivered once;
+ * WAIT needs provider progress, PINNED needs guest/owner progress, RETIRED
+ * carries the real receipt. BLOCKED is sticky, never replayed. DONE only
+ * describes relinquished obligations. No native call from a destructor. */
+tw_db_status tw_db_bridge_cleanup_step(tw_db_bridge *bridge,tw_db_shutdown_action *out);
 /* After detach, issue at most one provider start/cancel per call. On WAIT,
  * the host must drive its scheduler/worker, not spin. On BLOCKED record the
  * receipt and retain the owner for explicit recovery or fail-fast shutdown.
