@@ -9,7 +9,7 @@ Android use the interpreter profile. No installed-consumer project is run.
 
 SDKs are restored from the immutable stable-release asset inventory in
 `cmake/ci/sdk-lock.json`: SaltsBase 0.1.11, CMeta 0.1.11, SaltsUtils 0.1.10,
-SaltsCNet 0.1.20, CHttp 0.1.6; vcpkg-cache 0.1.9. The shared curl transport
+SaltsCNet 0.1.22, CHttp 0.1.7, TurboDB 0.1.7; vcpkg-cache 0.1.9. The shared curl transport
 verifies the exact archive and producer manifest bytes against the lock's
 SHA-256 and size. Lock creation independently verifies the published release
 asset metadata, release target commit and successful producer run; the
