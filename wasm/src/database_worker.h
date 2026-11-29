@@ -43,11 +43,16 @@ static inline tw_db_worker_step tw_db_worker_done(tw_db_worker_result result) {
 
 /* One provider lifecycle, on the dedicated database owner outside callbacks.
  * START admits native work once; AGAIN advances one bounded step; WAIT borrows
- * a waitable whose wake executes on this owner through the supplied Scheduler.
- * On wake resume once; interruption disarms an outstanding WAIT before resume.
+ * a single-consumer, one-shot waitable. Its wake may execute inline, on this
+ * owner through the supplied Scheduler, or on a native producer thread. The
+ * waker only latches readiness/signals the existing owner condition, never
+ * drives native work or guest execution. On wake resume once; interruption
+ * disarms an outstanding WAIT outside the owner's gate before resume.
  * WAIT_FAILED reports rejected arm and requires checked native cleanup + DONE.
  * A resumed interrupted operation must settle (not wait or restart). DONE
- * certifies no retained operation/request/waker; only it publishes a receipt.
+ * certifies no retained operation/request/waker, including all producer
+ * callback tails (the provider must fence any taken waker not fenced by
+ * waitable cancel). Only DONE publishes a receipt and permits slot reuse.
  * Native resources, call and result storage remain pinned through DONE.
  * Never enter the bridge, retain guest pointers or exceed result capacity.
  * Interruption after admission alone does not prove CANCELLED_NO_EFFECT. */

@@ -62,8 +62,9 @@ typedef struct backend {
     const void *owner,*lane;
     worker_signal entered,release;
     bool block;
-    unsigned opens,writes,closes;
-    uintptr_t native;
+    unsigned opens,writes,closes,wait_resumes,wait_cancels;
+    uintptr_t native,wait_native;
+    cflow_mailbox native_events;
 } backend;
 
 static tw_db_worker_step execute(void *context,const tw_db_worker_call *call,
@@ -74,7 +75,26 @@ static tw_db_worker_step execute(void *context,const tw_db_worker_call *call,
     if(!b->lane)b->lane=thread;
     assert(thread==b->lane);
     assert(call->deadline_ns>=hrtime());
-    assert(call->phase==TW_DB_WORKER_START&&call->scheduler);
+    assert(call->scheduler);
+    if(call->phase!=TW_DB_WORKER_START) {
+        assert(call->phase==TW_DB_WORKER_RESUME&&call->work.request.opcode==TW_DB_EXECUTE&&
+            call->work.native_owner==b->wait_native);
+        ++b->wait_resumes;
+        if(call->interrupted(call->interrupt_context)) {
+            /* This test's mailbox operation has no external effect. Its
+               sole producer is the test host, quiescent during cancel. */
+            ++b->wait_cancels;
+            return tw_db_worker_done((tw_db_worker_result){TW_DB_CANCELLED_NO_EFFECT,0,0});
+        }
+        uint64_t value=0;
+        cflow_event_id id=0;
+        const cmeta_type_desc *type=NULL;
+        assert(cflow_mailbox_try_receive(&b->native_events,&id,&type,&value,
+            sizeof value)==CFLOW_MAILBOX_OK&&id==1&&value==7);
+        assert(capacity>=sizeof payload);
+        memcpy(bytes,payload,sizeof payload);
+        return tw_db_worker_done((tw_db_worker_result){TW_DB_SUCCESS,0,sizeof payload});
+    }
     switch(call->work.request.opcode) {
     case TW_DB_OPEN_SQL:
         assert(!call->work.native_owner);
@@ -86,6 +106,10 @@ static tw_db_worker_step execute(void *context,const tw_db_worker_call *call,
         tw_db_value v;
         assert(tw_db_read_value(&r,64,&v)&&r.remaining==0&&v.payload.data[0]==7);
         ++b->writes;
+        if(call->work.native_owner==b->wait_native) {
+            return (tw_db_worker_step){.kind=TW_DB_WORKER_WAIT,
+                .waitable=cflow_mailbox_as_waitable(&b->native_events)};
+        }
         if(b->block) {
             notify(&b->entered);
             wait_signal(&b->release);
@@ -182,6 +206,8 @@ int main(void) {
     backend b={.owner=sync_thread_current_token(),.native=100};
     worker_signal wake={0};
     signal_init(&b.entered);signal_init(&b.release);signal_init(&wake);
+    const cflow_event_type event_schema={1,&cmeta_type_uint64};
+    assert(cflow_mailbox_init(&b.native_events,&event_schema,1,1)==CFLOW_MAILBOX_OK);
     tw_db_dispatch dispatch={0};
     const tw_db_worker_config config={4,64,16384,UINT64_C(30000000000),execute,&b};
     tw_db_worker_config too_small=config;too_small.host_bytes=1;
@@ -209,13 +235,28 @@ int main(void) {
     resume(&bridge,&execution);
     receipt(&instance,op,TW_DB_SUCCESS,0);
     uint64_t first=take(&instance,op);
+    const uintptr_t first_native=b.native;
     op=submit(&instance,TW_DB_OPEN_SQL,0,local,sizeof local,TW_DB_OK);
     deliver(&worker,&wake);
     uint64_t second=take(&instance,op);
     assert(b.opens==2&&first!=second);
 
+    /* Replace the original one-shot success with a native WAIT. The
+       independent second operation can complete only after the first
+       descriptor has returned WAIT and the worker has armed its mailbox.
+       Sending from this test host invokes the waker off the DB owner. */
+    b.wait_native=first_native;
     op=submit(&instance,TW_DB_EXECUTE,first,put,sizeof put,TW_DB_OK);
+    uint64_t independent=submit(&instance,TW_DB_EXECUTE,second,put,sizeof put,TW_DB_OK);
+    assert(op&&independent&&op!=independent);
+    deliver(&worker,&wake);
+    receipt(&instance,independent,TW_DB_SUCCESS,sizeof payload);
+    single(&instance,DROP,independent,TW_DB_OK);
+    assert(tw_db_worker_progress(&worker)==TW_DB_PENDING&&b.writes==2);
     park(&bridge,&instance,&execution,op);
+    const uint64_t value=7;
+    const cflow_event_view event={1,&cmeta_type_uint64,&value};
+    assert(cflow_mailbox_try_send(&b.native_events,&event)==CFLOW_MAILBOX_OK);
     deliver(&worker,&wake);resume(&bridge,&execution);
     receipt(&instance,op,TW_DB_SUCCESS,sizeof payload);
     turbowasm_value read[]={i64(op),i64(0),i64(1000),i64(sizeof payload)},r[2];
@@ -227,7 +268,34 @@ int main(void) {
         assert(v.as.i32==payload[j]);
     }
     single(&instance,DROP,op,TW_DB_OK);
-    assert(b.writes==1);
+    assert(b.writes==2&&b.wait_resumes==1);
+
+    /* Cancel an armed WAIT, not a queued or blocking callback. A second
+       independent receipt again proves arm preceded the cancellation. */
+    op=submit(&instance,TW_DB_EXECUTE,first,put,sizeof put,TW_DB_OK);
+    independent=submit(&instance,TW_DB_EXECUTE,second,put,sizeof put,TW_DB_OK);
+    deliver(&worker,&wake);
+    receipt(&instance,independent,TW_DB_SUCCESS,sizeof payload);
+    single(&instance,DROP,independent,TW_DB_OK);
+    assert(tw_db_worker_progress(&worker)==TW_DB_PENDING);
+    single(&instance,CANCEL,op,TW_DB_OK);
+    park(&bridge,&instance,&execution,op);
+    deliver(&worker,&wake);resume(&bridge,&execution);
+    receipt(&instance,op,TW_DB_CANCELLED_NO_EFFECT,0);
+    single(&instance,DROP,op,TW_DB_OK);
+    assert(b.wait_cancels==1&&b.wait_resumes==2);
+
+    /* Completion before arm on a reused operation slot uses the same
+       signal-only waker. The cancelled registration must not wake it. */
+    assert(cflow_mailbox_try_send(&b.native_events,&event)==CFLOW_MAILBOX_OK);
+    assert(tw_db_worker_progress(&worker)==TW_DB_PENDING);
+    op=submit(&instance,TW_DB_EXECUTE,first,put,sizeof put,TW_DB_OK);
+    park(&bridge,&instance,&execution,op);
+    deliver(&worker,&wake);resume(&bridge,&execution);
+    receipt(&instance,op,TW_DB_SUCCESS,sizeof payload);
+    single(&instance,DROP,op,TW_DB_OK);
+    assert(b.wait_resumes==3&&b.writes==5&&tw_db_worker_progress(&worker)==TW_DB_PENDING);
+    b.wait_native=0;
 
     /* Hold one native call, enqueue another, then cancel both before release.
        The queued operation must never enter the native callback. */
@@ -246,7 +314,7 @@ int main(void) {
     receipt(&instance,running,TW_DB_OUTCOME_UNKNOWN,0);
     deliver(&worker,&wake);
     receipt(&instance,queued,TW_DB_CANCELLED_NO_EFFECT,0);
-    assert(b.writes==2);
+    assert(b.writes==6);
     single(&instance,DROP,running,TW_DB_OK);
     single(&instance,DROP,queued,TW_DB_OK);
     assert(submit(&instance,TW_DB_EXECUTE,first,put,sizeof put,TW_DB_WRONG_STATE)==0);
@@ -276,6 +344,7 @@ int main(void) {
     cflow_waitable wait=tw_db_worker_waitable(&worker);cflow_waitable_cancel(&wait);
     assert(tw_db_worker_destroy(&worker)==TW_DB_OK&&!worker.impl);
     assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK&&!bridge.impl);
+    cflow_mailbox_destroy(&b.native_events);
     signal_destroy(&wake);signal_destroy(&b.release);signal_destroy(&b.entered);
     return 0;
 }
