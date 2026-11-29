@@ -650,10 +650,15 @@ static void mixed_storage(const char *driver,const char *filename,bool setup) {
     assert(orm_query_execute(query,&result,&error)==ORM_STATUS_OK);
     if(!setup) {
         uint64_t count=0;int64_t id=0;orm_blob_t blob={0};
-        assert(orm_result_row_count(result,&count,&error)==ORM_STATUS_OK&&count==1u);
-        assert(orm_result_get_int64(result,0,0,&id,&error)==ORM_STATUS_OK&&id==7);
-        assert(orm_result_get_blob(result,0,1,&blob,&error)==ORM_STATUS_OK&&
-            blob.size==binary.size&&!memcmp(blob.data,binary.data,binary.size));
+        /* Original Core guest committed id 7; compiled C guest committed
+           id 17. Neither guest's rolled-back rows may survive. */
+        assert(orm_result_row_count(result,&count,&error)==ORM_STATUS_OK&&count==2u);
+        const int64_t ids[]={7,17};
+        for(uint64_t row=0;row<count;++row) {
+            assert(orm_result_get_int64(result,row,0,&id,&error)==ORM_STATUS_OK&&id==ids[row]);
+            assert(orm_result_get_blob(result,row,1,&blob,&error)==ORM_STATUS_OK&&
+                blob.size==binary.size&&!memcmp(blob.data,binary.data,binary.size));
+        }
     }
     orm_result_destroy(result);
     assert(orm_query_close(query,&error)==ORM_STATUS_OK);orm_query_release(query);
@@ -985,6 +990,16 @@ int main(void) {
     init(&triple,"instance-triple",driver,filename,TRIPLE);
     qualify_triple(&triple);
     destroy(&triple,NULL,NULL,0);
+
+    /* Same actual three-backend configuration and existing service fixture,
+       but a fresh compiled C guest and distinct Redis namespace. The raw
+       fault relay qualification above remains unchanged. */
+    static const uint8_t guest_identity[]="instance-c-guest";
+    tw_db_redis_config guest_redis=triple.config;
+    guest_redis.instance=(tw_db_bytes){guest_identity,sizeof guest_identity-1u};
+    tw_db_native_config guest_composition=triple.composition;
+    guest_composition.redis=&guest_redis;
+    qualify_c_guest(&policy,&triple_capacity,&guest_composition,"qualify_mixed_database",28);
     mixed_storage(driver,filename,false);
     assert(remove(filename)==0);
     fprintf(stderr,"Redis " ENGINE ": binary/nil/empty, six commands, wrong type, namespace isolation, ACL denial, capacity and drain passed\n");

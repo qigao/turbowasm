@@ -2599,7 +2599,7 @@ if(TURBOWASM_ENABLE_MIR_JIT)
 endif()
 
 # Compile the actual source SDK and ordinary C guest on Linux x64, then run
-# them through the existing native SQLite interpreter/MIR CTests. The other
+# them through the existing SQLite and mixed live interpreter/MIR CTests. The other
 # profiles still qualify the existing pinned multi-result Core fixtures.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
   set(db_guest_include -I "${PROJECT_SOURCE_DIR}/guest/include" -I "${PROJECT_SOURCE_DIR}/wasm/include")
@@ -2620,7 +2620,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_
     COMMAND "${CMAKE_C_COMPILER}" ${db_guest_flags} ${db_guest_include}
       -c "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/database_c_guest.c" -o "${db_guest_object}"
     COMMAND "${CMAKE_C_COMPILER}" --target=wasm32-unknown-unknown -nostdlib -fuse-ld=lld
-      -Wl,--no-entry,--export=qualify_database,--export=tw_db_guest_submit,--export=tw_db_guest_await,--export=tw_db_guest_read
+      -Wl,--no-entry,--export=qualify_database,--export=qualify_mixed_database,--export=tw_db_guest_submit,--export=tw_db_guest_await,--export=tw_db_guest_read
       -Wl,--initial-memory=131072,--max-memory=131072,-z,stack-size=32768
       "${db_guest_imports}" "${db_guest_codec}" "${db_guest_requests}" "${db_guest_object}" -o "${db_guest_module}"
     DEPENDS "${PROJECT_SOURCE_DIR}/guest/src/database_imports.c"
@@ -2662,12 +2662,16 @@ endif()
 # Real Redis service, same Linux x64 native job as MySQL.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
   add_executable(turbowasm_database_redis_test database_redis_test.c)
+  add_dependencies(turbowasm_database_redis_test turbowasm_database_c_guest_fixture)
+  target_compile_definitions(turbowasm_database_redis_test PRIVATE TW_DB_C_GUEST_PATH="${db_guest_module}")
   target_link_libraries(turbowasm_database_redis_test PRIVATE TurboWasm::DatabaseNative Orm::C Salts::Core)
   target_compile_features(turbowasm_database_redis_test PRIVATE c_std_11)
   add_test(NAME turbowasm_database_redis_test COMMAND turbowasm_database_redis_test)
   set_tests_properties(turbowasm_database_redis_test PROPERTIES TIMEOUT 90 LABELS redis-live RUN_SERIAL TRUE)
   if(TURBOWASM_ENABLE_MIR_JIT)
     add_executable(turbowasm_database_redis_mir_test database_redis_test.c)
+    add_dependencies(turbowasm_database_redis_mir_test turbowasm_database_c_guest_fixture)
+    target_compile_definitions(turbowasm_database_redis_mir_test PRIVATE TW_DB_C_GUEST_PATH="${db_guest_module}")
     target_include_directories(turbowasm_database_redis_mir_test PRIVATE "${PROJECT_SOURCE_DIR}/wasm/src")
     target_compile_definitions(turbowasm_database_redis_mir_test PRIVATE TW_DB_TEST_MIR=1)
     target_link_libraries(turbowasm_database_redis_mir_test PRIVATE TurboWasm::DatabaseNative turbowasm_mir_backend Orm::C Salts::Core)
