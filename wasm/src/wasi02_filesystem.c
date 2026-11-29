@@ -1838,6 +1838,13 @@ static bool imported_resource_identity(
     return true;
 }
 
+static bool wasi02_fs_resource_claim(void *context,uint64_t identity) {
+    const turbowasm_wasi02_filesystem *filesystem = context;
+    return filesystem != NULL && filesystem->initialized &&
+        filesystem->descriptor_identity_bound &&
+        filesystem->descriptor_identity == identity;
+}
+
 static turbowasm_status wasi02_fs_resource_lower(
     void *context,
     const turbowasm_component_type_graph *graph,
@@ -1939,6 +1946,7 @@ turbowasm_status turbowasm_wasi02_filesystem_imports(
     out_imports->resource_lower = wasi02_fs_resource_lower;
     out_imports->resource_lift = wasi02_fs_resource_lift;
     out_imports->resource_drop = wasi02_fs_resource_drop;
+    out_imports->resource_claim = wasi02_fs_resource_claim;
     return TURBOWASM_OK;
 }
 

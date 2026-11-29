@@ -2308,6 +2308,12 @@ static bool stream_imported_resource_identity(
     return true;
 }
 
+static bool wasi02_streams_resource_claim(void *context,uint64_t identity) {
+    const turbowasm_wasi02_streams *streams = context;
+    return streams != NULL && streams->initialized &&
+        stream_component_identity_kind(streams,identity,NULL);
+}
+
 static turbowasm_status wasi02_streams_resource_lower(
     void *context,
     const turbowasm_component_type_graph *graph,
@@ -2523,6 +2529,7 @@ turbowasm_status turbowasm_wasi02_streams_imports(
         wasi02_streams_resource_lift;
     out_imports->resource_drop =
         wasi02_streams_resource_drop;
+    out_imports->resource_claim = wasi02_streams_resource_claim;
     return TURBOWASM_OK;
 }
 
