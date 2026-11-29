@@ -30,7 +30,7 @@ tw_db_status tw_db_bridge_init(tw_db_bridge *bridge,const tw_db_policy *policy,
 
 tw_db_status tw_db_bridge_bind(tw_db_bridge *bridge,const turbowasm_instance *instance) {
     bridge_impl *p=bridge->impl;
-    if (!instance||!instance->impl||p->bound||p->stopped||p->detached)
+    if (!instance||!instance->impl||p->bound||p->stopped||p->detached||p->component_mode)
         return TW_DB_WRONG_STATE;
     p->instance_identity=instance->impl;
     p->bound=true;
@@ -39,7 +39,7 @@ tw_db_status tw_db_bridge_bind(tw_db_bridge *bridge,const turbowasm_instance *in
 
 static bool authorized(bridge_impl *p,turbowasm_host_call *call) {
     const turbowasm_instance *caller=turbowasm_host_call_instance(call);
-    return p->bound&&!p->stopped&&!p->detached&&caller&&
+    return p->bound&&!p->stopped&&!p->detached&&!p->component_mode&&caller&&
         caller->impl==p->instance_identity;
 }
 
@@ -101,7 +101,7 @@ tw_db_status tw_db_bridge_complete(tw_db_bridge *bridge,uint64_t operation,
 turbowasm_status tw_db_bridge_resume(tw_db_bridge *bridge,turbowasm_execution *execution,
     const turbowasm_execution_options *options) {
     bridge_impl *p=bridge->impl;
-    if (!p->bound||p->detached||!execution||!execution->impl||p->inside_resume||
+    if (!p->bound||p->detached||p->component_mode||!execution||!execution->impl||p->inside_resume||
         (p->execution_identity&&p->execution_identity!=execution->impl))
         return TURBOWASM_INVALID_ARGUMENT;
     /* The trusted host supplies an execution of the bound instance. Imports
@@ -114,18 +114,24 @@ turbowasm_status tw_db_bridge_resume(tw_db_bridge *bridge,turbowasm_execution *e
     return status;
 }
 
-tw_db_status tw_db_bridge_wake(tw_db_bridge *bridge,turbowasm_execution *execution) {
-    bridge_impl *p=bridge->impl;
-    if (p->inside_resume||!execution||!execution->impl||
-        p->execution_identity!=execution->impl||!p->waiting||p->notified)
+tw_db_status tw_db_bridge_wait_ready(bridge_impl *p,const void *execution) {
+    if(p->inside_resume||!execution||p->execution_identity!=execution||!p->waiting||p->notified)
         return TW_DB_WRONG_STATE;
     tw_db_receipt receipt;
-    tw_db_status s=tw_db_manager_receipt(&p->manager,p->waiting,&receipt);
-    if(s!=TW_DB_OK) return s;
+    return tw_db_manager_receipt(&p->manager,p->waiting,&receipt);
+}
+
+bool tw_db_bridge_wait_matches(const bridge_impl *p,turbowasm_host_wait actual) {
+    return actual.generation==p->wait.generation&&actual.operation_token==p->wait.operation_token;
+}
+
+tw_db_status tw_db_bridge_wake(tw_db_bridge *bridge,turbowasm_execution *execution) {
+    bridge_impl *p=bridge->impl;
+    if(p->component_mode||!execution)return TW_DB_WRONG_STATE;
+    tw_db_status s=tw_db_bridge_wait_ready(p,execution->impl);
+    if(s!=TW_DB_OK)return s;
     turbowasm_host_wait actual;
-    if(!turbowasm_execution_pending_host_wait(execution,&actual)||
-        actual.generation!=p->wait.generation||
-        actual.operation_token!=p->wait.operation_token)
+    if(!turbowasm_execution_pending_host_wait(execution,&actual)||!tw_db_bridge_wait_matches(p,actual))
         return TW_DB_WRONG_STATE;
     if(turbowasm_execution_complete_host_wait(execution,p->wait,0)!=TURBOWASM_OK)
         return TW_DB_WRONG_STATE;
@@ -135,7 +141,7 @@ tw_db_status tw_db_bridge_wake(tw_db_bridge *bridge,turbowasm_execution *executi
 
 tw_db_status tw_db_bridge_destroy_execution(tw_db_bridge *bridge,turbowasm_execution *execution) {
     bridge_impl *p=bridge->impl;
-    if(!execution||p->inside_resume||
+    if(!execution||p->inside_resume||p->component_mode||
         (p->execution_identity&&p->execution_identity!=execution->impl))
         return TW_DB_WRONG_STATE;
     turbowasm_execution_destroy(execution);
@@ -151,7 +157,8 @@ void tw_db_bridge_stop(tw_db_bridge *bridge) {
 
 tw_db_status tw_db_bridge_detach(tw_db_bridge *bridge) {
     bridge_impl *p=bridge->impl;
-    if(!p->stopped||p->inside_resume||p->execution_identity||p->waiting)
+    if(!p->stopped||p->inside_resume||p->execution_identity||p->waiting||
+        (p->component_mode&&p->instance_identity))
         return TW_DB_BUSY;
     p->instance_identity=NULL;
     p->detached=true;
@@ -191,7 +198,7 @@ tw_db_status tw_db_bridge_shutdown_step(tw_db_bridge *bridge,tw_db_shutdown_acti
 tw_db_status tw_db_bridge_destroy(tw_db_bridge *bridge) {
     bridge_impl *p=bridge->impl;
     if(!p) return TW_DB_OK;
-    if((p->bound&&!p->detached)||p->execution_identity||p->waiting)
+    if(((p->bound||p->component_mode)&&!p->detached)||p->execution_identity||p->waiting)
         return TW_DB_BUSY;
     tw_db_status s=tw_db_manager_destroy(&p->manager);
     if(s!=TW_DB_OK) return s;
@@ -305,6 +312,8 @@ DB_CALLBACK(drop_operation);
 #undef DB_CALLBACK
 
 turbowasm_status tw_db_bridge_define(tw_db_bridge *bridge,turbowasm_linker *linker) {
+    bridge_impl *p=bridge->impl;
+    if(p->component_mode)return TURBOWASM_INVALID_ARGUMENT;
     static const turbowasm_value_kind one[]={TURBOWASM_VALUE_I64};
     static const turbowasm_value_kind sub[]={TURBOWASM_VALUE_I32,TURBOWASM_VALUE_I64,
         TURBOWASM_VALUE_I64,TURBOWASM_VALUE_I64};

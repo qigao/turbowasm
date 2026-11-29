@@ -184,6 +184,21 @@ if(TURBOWASM_ENABLE_COMPONENT)
   endif()
 endif()
 
+if(TARGET TurboWasm::Component)
+  add_library(turbowasm_database_component STATIC wasm/src/database_component.c)
+  add_library(TurboWasm::DatabaseComponent ALIAS turbowasm_database_component)
+  set_target_properties(turbowasm_database_component PROPERTIES
+    EXPORT_NAME DatabaseComponent POSITION_INDEPENDENT_CODE ON)
+  target_compile_features(turbowasm_database_component PUBLIC c_std_11)
+  target_include_directories(turbowasm_database_component PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
+  target_link_libraries(turbowasm_database_component PUBLIC TurboWasm::Database TurboWasm::Component)
+  if(MSVC)
+    target_compile_options(turbowasm_database_component PRIVATE /W4)
+  else()
+    target_compile_options(turbowasm_database_component PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+endif()
+
 if(TURBOWASM_ENABLE_WASI02_ADAPTER AND
    TARGET TurboWasm::Component)
   # W1 stays internal until the descriptor/execution ABI is qualified.
@@ -753,7 +768,7 @@ install(
 
 if(TURBOWASM_ENABLE_COMPONENT)
   install(
-    TARGETS turbowasm_component
+    TARGETS turbowasm_component turbowasm_database_component
     EXPORT TurboWasmTargets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
