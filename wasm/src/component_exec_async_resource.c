@@ -16,13 +16,21 @@ static turbowasm_status bind_resource_import(turbowasm_component_exec *exec,
     turbowasm_component_exec *provider = NULL;
     const turbowasm_component_type *target;
     turbowasm_component_resource_identity *identity;
-    uint32_t i, resource_type = 0u;
+    uint32_t i, resource_type = 0u, host_kind = 0u;
+    const turbowasm_component_host_imports *host = NULL;
     turbowasm_component_name name = {export_desc->name, export_desc->name_size};
     for (i = 0u; i < exec->import_set_count; ++i) {
         const turbowasm_component_exec_imports *imports = &exec->import_sets[i];
         turbowasm_component_exec *candidate = NULL;
         uint32_t type = 0u;
         turbowasm_status status;
+        if (imports->public_host.resource_kind != NULL) {
+            uint32_t kind = imports->public_host.resource_kind(imports->public_host.context,instance,name);
+            if (kind != 0u) {
+                if (host != NULL) return TURBOWASM_LINK_ERROR;
+                host = &imports->public_host; host_kind = kind;
+            }
+        }
         if (imports->resource_target == NULL) continue;
         status = imports->resource_target(imports->context, instance, name, &candidate, &type);
         if (status == TURBOWASM_TYPE_MISMATCH) continue;
@@ -31,7 +39,14 @@ static turbowasm_status bind_resource_import(turbowasm_component_exec *exec,
             candidate->task_domain.table == NULL) return TURBOWASM_TYPE_MISMATCH;
         provider = candidate; resource_type = type;
     }
-    /* Synchronous capability adapters use their existing resource callbacks. */
+    if (host != NULL) {
+        if (provider != NULL || resource->as.resource.rep_type != 0x7fu ||
+            !turbowasm_component_host_resource_bind(&exec->binary->type_graph,
+                resource->as.resource.identity,host,host_kind))
+            return TURBOWASM_LINK_ERROR;
+        return TURBOWASM_OK;
+    }
+    /* Native WASI adapters bind during their existing signature validation. */
     if (provider == NULL) return TURBOWASM_OK;
     target = turbowasm_component_resource_definition(&provider->binary->type_graph, resource_type);
     if (target == NULL || target->as.resource.instance_key == NULL ||

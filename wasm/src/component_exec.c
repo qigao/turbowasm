@@ -438,11 +438,19 @@ static bool component_resource_drop_available(const turbowasm_component_exec *ex
     const turbowasm_component_type *type;
     const turbowasm_component_resource_identity *identity;
     if (exec == NULL || exec->binary == NULL) return false;
-    if (exec->imports.resource_drop != NULL) return true;
     type = turbowasm_component_type_graph_get(&exec->binary->type_graph, resource_type);
     if (type == NULL || type->kind != TURBOWASM_COMPONENT_TYPE_RESOURCE) return false;
     identity = turbowasm_component_exec_resource_identity(exec, type->as.resource.identity);
-    return identity != NULL && identity->provider != NULL;
+    if (identity != NULL && (identity->provider != NULL || identity->host_owner != NULL))
+        return true;
+    /* Private native capabilities establish their bindings while validating
+       lowered signatures, after builtin setup. Public resources bind by name
+       before this step and must already have an owner. */
+    for (uint32_t i=0u;i<exec->import_set_count;++i)
+        if (exec->import_sets[i].public_host.can_bind == NULL &&
+            exec->import_sets[i].resource_drop != NULL)
+            return true;
+    return false;
 }
 
 typedef struct component_import_resource_loan {
@@ -524,6 +532,21 @@ static turbowasm_status component_import_resource_lift(
     return TURBOWASM_OK;
 }
 
+/* The same staged owner record is used for a local lift and a public host
+ * result. It keeps the destructor obligation until the entire canonical
+ * result has been written successfully. */
+static turbowasm_status component_stage_owned_result(turbowasm_component_exec *exec,
+    uint64_t identity,const turbowasm_component_value *value,uint32_t *out) {
+    component_import_resource_loan *loan=value->release_context;
+    if(value->kind!=TURBOWASM_COMPONENT_TYPE_OWN||value->release!=component_import_resource_release||
+        loan==NULL||loan->borrowed||loan->committed||loan->staged_handle!=0u||
+        loan->exec!=exec||loan->identity!=identity)
+        return TURBOWASM_TYPE_MISMATCH;
+    turbowasm_status status=turbowasm_component_resource_new_owned(&exec->resource_table,identity,loan->rep,out);
+    if(status==TURBOWASM_OK)loan->staged_handle=*out;
+    return status;
+}
+
 static turbowasm_status component_import_resource_lower(
     void *context, const turbowasm_component_type_graph *graph,
     turbowasm_component_type_ref ref, const turbowasm_component_value *value, uint32_t *out) {
@@ -544,6 +567,8 @@ static turbowasm_status component_import_resource_lower(
     if (status != TURBOWASM_OK)
         return status;
     rep.as.i32 = (int32_t)provider_handle;
+    if (value->release == component_import_resource_release)
+        return component_stage_owned_result(exec,resource->as.resource.identity,value,out);
     status = turbowasm_component_resource_new_owned(&exec->resource_table,
         resource->as.resource.identity, rep, out);
     if (status != TURBOWASM_OK)
@@ -651,20 +676,11 @@ static turbowasm_status component_local_resource_lower(void *context,
     const turbowasm_component_type *type = ref.kind == TURBOWASM_COMPONENT_TYPE_REF_INDEXED
         ? turbowasm_component_type_graph_get(graph, ref.as.indexed) : NULL;
     const turbowasm_component_type *resource;
-    component_import_resource_loan *loan;
-    turbowasm_status status;
-    if (type == NULL || type->kind != TURBOWASM_COMPONENT_TYPE_OWN ||
-        value->kind != TURBOWASM_COMPONENT_TYPE_OWN || value->release != component_import_resource_release)
+    if (type == NULL || type->kind != TURBOWASM_COMPONENT_TYPE_OWN)
         return TURBOWASM_TYPE_MISMATCH;
-    resource = turbowasm_component_resource_definition(graph, type->as.handle.resource_type);
-    loan = value->release_context;
-    if (resource == NULL || loan == NULL || loan->committed || loan->staged_handle != 0u ||
-        loan->exec != local->exec || loan->identity != resource->as.resource.identity)
-        return TURBOWASM_TYPE_MISMATCH;
-    status = turbowasm_component_resource_new_owned(&local->exec->resource_table,
-        loan->identity, loan->rep, out);
-    if (status == TURBOWASM_OK) loan->staged_handle = *out;
-    return status;
+    resource=turbowasm_component_resource_definition(graph,type->as.handle.resource_type);
+    if(resource==NULL)return TURBOWASM_TYPE_MISMATCH;
+    return component_stage_owned_result(local->exec,resource->as.resource.identity,value,out);
 }
 
 static turbowasm_status component_local_invoke(
@@ -1109,8 +1125,7 @@ static turbowasm_status component_canon_lower_host(
         }
     }
 
-    if (lower_context->local_adapter_index != UINT32_MAX)
-        component_import_commit_resources(&component_result);
+    component_import_commit_resources(&component_result);
 
 done:
     for (i = 0u; i < component_param_count; ++i)
@@ -2221,12 +2236,35 @@ static turbowasm_status resolve_component_function_aliases(
     return TURBOWASM_OK;
 }
 
-static void destroy_partial(
+static turbowasm_status destroy_partial(
     turbowasm_component_exec *exec) {
     uint32_t i;
+    turbowasm_status first=TURBOWASM_OK;
 
     if (exec == NULL)
-        return;
+        return TURBOWASM_OK;
+
+    /* A synchronous instance may be released after a trap or a failed start
+       with guest-owned imported resources still in its canonical table.
+       Retire those obligations while the bound owner and graph are live. */
+    if(exec->type_view!=NULL&&exec->task_domain.table==NULL) {
+        turbowasm_component_exec_resource_context context={0};
+        context.exec=exec;
+        for(i=0u;i<exec->resource_table.capacity;++i) {
+            const turbowasm_component_resource_entry *entry=&exec->resource_table.entries[i];
+            if(!entry->occupied||!entry->owned||entry->kind!=TURBOWASM_COMPONENT_HANDLE_RESOURCE)continue;
+            uint64_t identity=entry->resource_identity;
+            const turbowasm_component_resource_identity *binding=turbowasm_component_exec_resource_identity(exec,identity);
+            if(binding==NULL||binding->host_owner==NULL)continue;
+            turbowasm_component_resource_handle handle;
+            turbowasm_component_handle_kind kind;
+            void *object;
+            if(!turbowasm_component_handle_at(&exec->resource_table,i,&handle,&kind,&object))continue;
+            turbowasm_status status=turbowasm_component_resource_drop(&exec->resource_table,handle,identity,
+                component_external_destructor,&context);
+            if(first==TURBOWASM_OK)first=status;
+        }
+    }
 
     if (exec->functions != NULL) {
         for (i = 0u; i < exec->adapter_count; ++i)
@@ -2284,21 +2322,124 @@ static void destroy_partial(
     turbowasm_component_exec_resource_imports_destroy(exec);
     turbowasm_component_type_view_destroy(exec->type_view);
     memset(exec, 0, sizeof(*exec));
+    return first;
 }
 
-static bool component_import_value_signature(const turbowasm_component_type_graph *graph,
-    turbowasm_component_type_id function_type) {
-    const turbowasm_component_type *type = turbowasm_component_type_graph_get(graph,function_type);
+static uint64_t component_import_router_resource_declaration(
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_ref ref) {
+    const turbowasm_component_type *handle = ref.kind == TURBOWASM_COMPONENT_TYPE_REF_INDEXED
+        ? turbowasm_component_type_graph_get(graph, ref.as.indexed) : NULL;
+    const turbowasm_component_type *resource;
+    if (handle == NULL ||
+        (handle->kind != TURBOWASM_COMPONENT_TYPE_OWN &&
+         handle->kind != TURBOWASM_COMPONENT_TYPE_BORROW))
+        return 0u;
+    resource = turbowasm_component_resource_definition(graph, handle->as.handle.resource_type);
+    return resource == NULL ? 0u : resource->as.resource.identity;
+}
+
+static bool component_import_value_ref(const turbowasm_component_type_graph *graph,
+    turbowasm_component_type_ref ref) {
     uint32_t features;
-    if (type == NULL || type->kind != TURBOWASM_COMPONENT_TYPE_FUNCTION || type->as.function.is_async)
-        return false;
-    for (uint32_t i=0u;i<type->as.function.param_count;++i)
-        if (!turbowasm_component_value_type_features(graph,type->as.function.params[i],&features) ||
-            (features & (TURBOWASM_COMPONENT_VALUE_RESOURCES | TURBOWASM_COMPONENT_VALUE_ENDPOINTS)))
-            return false;
-    return !type->as.function.has_result ||
-        (turbowasm_component_value_type_features(graph,type->as.function.result,&features) &&
-         !(features & (TURBOWASM_COMPONENT_VALUE_RESOURCES | TURBOWASM_COMPONENT_VALUE_ENDPOINTS)));
+    return turbowasm_component_value_type_features(graph,ref,&features)&&
+        !(features&(TURBOWASM_COMPONENT_VALUE_RESOURCES|TURBOWASM_COMPONENT_VALUE_ENDPOINTS));
+}
+
+static bool public_host_handle_type(const turbowasm_component_host_imports *host,
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_ref ref,
+    turbowasm_component_type_kind expected) {
+    const turbowasm_component_type *type=ref.kind==TURBOWASM_COMPONENT_TYPE_REF_INDEXED?
+        turbowasm_component_type_graph_get(graph,ref.as.indexed):NULL;
+    return host->resource_kind!=NULL&&type!=NULL&&type->kind==expected&&
+        turbowasm_component_host_resource_kind(graph,component_import_router_resource_declaration(graph,ref),host)!=0u;
+}
+
+static bool component_public_import_signature(const turbowasm_component_host_imports *host,
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_id function_type) {
+    const turbowasm_component_type *type=turbowasm_component_type_graph_get(graph,function_type);
+    if(type==NULL||type->kind!=TURBOWASM_COMPONENT_TYPE_FUNCTION||type->as.function.is_async)return false;
+    for(uint32_t i=0u;i<type->as.function.param_count;++i) {
+        turbowasm_component_type_ref ref=type->as.function.params[i];
+        if(!component_import_value_ref(graph,ref)&&
+            !public_host_handle_type(host,graph,ref,TURBOWASM_COMPONENT_TYPE_BORROW))return false;
+    }
+    if(!type->as.function.has_result)return true;
+    turbowasm_component_type_ref result=type->as.function.result;
+    if(component_import_value_ref(graph,result)||
+        public_host_handle_type(host,graph,result,TURBOWASM_COMPONENT_TYPE_OWN))return true;
+    const turbowasm_component_type *node=result.kind==TURBOWASM_COMPONENT_TYPE_REF_INDEXED?
+        turbowasm_component_type_graph_get(graph,result.as.indexed):NULL;
+    return node!=NULL&&node->kind==TURBOWASM_COMPONENT_TYPE_RESULT&&node->as.result.has_ok&&
+        public_host_handle_type(host,graph,node->as.result.ok,TURBOWASM_COMPONENT_TYPE_OWN)&&
+        (!node->as.result.has_error||component_import_value_ref(graph,node->as.result.error));
+}
+
+static bool public_host_can_bind(void *context,turbowasm_component_name instance,
+    turbowasm_component_name function,const turbowasm_component_type_graph *graph,
+    turbowasm_component_type_id type) {
+    const turbowasm_component_host_imports *host=context;
+    return component_public_import_signature(host,graph,type)&&host->can_bind(host->context,instance,function,graph,type);
+}
+
+static turbowasm_status public_host_invoke(void *context,turbowasm_host_call *call,
+    turbowasm_component_name instance,turbowasm_component_name function,
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_id type,
+    const turbowasm_component_value *args,size_t count,turbowasm_component_value *out,turbowasm_trap *trap) {
+    const turbowasm_component_host_imports *host=context;
+    return host->invoke(host->context,call,instance,function,graph,type,args,count,out,trap);
+}
+
+static bool public_host_resource_claim(void *context,const turbowasm_component_type_graph *graph,uint64_t identity) {
+    return turbowasm_component_host_resource_kind(graph,identity,context)!=0u;
+}
+
+static turbowasm_status public_host_resource_lower(void *context,const turbowasm_component_type_graph *graph,
+    turbowasm_component_type_ref ref,const turbowasm_component_value *value,uint32_t *out) {
+    uint64_t identity=component_import_router_resource_declaration(graph,ref);
+    /* Only a successful result_own setter can supply this owner. Its
+       provider token was checked at transfer, and is now Runtime-owned. */
+    if(!public_host_resource_claim(context,graph,identity)||value==NULL||out==NULL||
+        value->kind!=TURBOWASM_COMPONENT_TYPE_OWN||value->release!=component_import_resource_release||
+        value->resource_identity!=identity||value->as.resource_rep.kind!=TURBOWASM_VALUE_I32)
+        return TURBOWASM_TYPE_MISMATCH;
+    *out=(uint32_t)value->as.resource_rep.as.i32;
+    return TURBOWASM_OK;
+}
+
+static turbowasm_status public_host_resource_lift(void *context,const turbowasm_component_type_graph *graph,
+    turbowasm_component_type_ref ref,uint32_t handle,turbowasm_component_value *out) {
+    const turbowasm_component_host_imports *host=context;
+    uint64_t identity=component_import_router_resource_declaration(graph,ref);
+    uint32_t kind=turbowasm_component_host_resource_kind(graph,identity,host);
+    const turbowasm_component_type *type=ref.kind==TURBOWASM_COMPONENT_TYPE_REF_INDEXED?
+        turbowasm_component_type_graph_get(graph,ref.as.indexed):NULL;
+    if(kind==0u||out==NULL||type==NULL||type->kind!=TURBOWASM_COMPONENT_TYPE_BORROW)
+        return TURBOWASM_TYPE_MISMATCH;
+    turbowasm_status status=host->resource_check(host->context,kind,handle);
+    if(status!=TURBOWASM_OK)return status;
+    *out=(turbowasm_component_value){.kind=type->kind,.as.resource_rep={.kind=TURBOWASM_VALUE_I32,.as.i32=(int32_t)handle},
+        .resource_identity=identity};
+    return TURBOWASM_OK;
+}
+
+static turbowasm_status public_host_resource_drop(void *context,const turbowasm_component_type_graph *graph,
+    uint64_t identity,uint32_t handle) {
+    const turbowasm_component_host_imports *host=context;
+    uint32_t kind=turbowasm_component_host_resource_kind(graph,identity,host);
+    return kind!=0u?host->resource_drop(host->context,kind,handle):TURBOWASM_TYPE_MISMATCH;
+}
+
+void turbowasm_component_exec_adapt_host_import(turbowasm_component_exec_imports *out,
+    const turbowasm_component_host_imports *source) {
+    out->public_host=*source;
+    out->can_bind=public_host_can_bind;
+    out->invoke=public_host_invoke;
+    if(source->resource_kind!=NULL) {
+        out->resource_claim=public_host_resource_claim;
+        out->resource_lower=public_host_resource_lower;
+        out->resource_lift=public_host_resource_lift;
+        out->resource_drop=public_host_resource_drop;
+    }
 }
 
 static const turbowasm_component_exec_imports *
@@ -2318,8 +2459,6 @@ component_import_router_select(
         const turbowasm_component_exec_imports *candidate =
             &exec->import_sets[i];
 
-        if (candidate->value_only && !component_import_value_signature(graph,function_type))
-            continue;
         if (!candidate->can_bind(
                 candidate->context,
                 instance_name,
@@ -2441,17 +2580,74 @@ static const turbowasm_component_exec_imports *component_import_router_resource_
     return owner;
 }
 
-static uint64_t component_import_router_resource_declaration(
-    const turbowasm_component_type_graph *graph,turbowasm_component_type_ref ref) {
-    const turbowasm_component_type *handle = ref.kind == TURBOWASM_COMPONENT_TYPE_REF_INDEXED
-        ? turbowasm_component_type_graph_get(graph, ref.as.indexed) : NULL;
-    const turbowasm_component_type *resource;
-    if (handle == NULL ||
-        (handle->kind != TURBOWASM_COMPONENT_TYPE_OWN &&
-         handle->kind != TURBOWASM_COMPONENT_TYPE_BORROW))
-        return 0u;
-    resource = turbowasm_component_resource_definition(graph, handle->as.handle.resource_type);
-    return resource == NULL ? 0u : resource->as.resource.identity;
+/* All public resource operations resolve the already-bound nominal owner.
+ * The provider context is an additional provenance check, not a handle key. */
+static const turbowasm_component_host_imports *public_host_owner(
+    const turbowasm_component_type_graph *graph,uint64_t identity,const void *provider_context) {
+    if(graph==NULL||graph->view==NULL||graph->view->exec==NULL)return NULL;
+    const turbowasm_component_exec_imports *owner=component_import_router_resource_owner(graph->view->exec,graph,identity);
+    if(owner==NULL||owner->public_host.resource_kind==NULL||
+        owner->public_host.context!=provider_context)return NULL;
+    return &owner->public_host;
+}
+
+uint32_t turbowasm_component_import_resource_type_kind(
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_ref ref,const void *provider_context) {
+    uint64_t identity=component_import_router_resource_declaration(graph,ref);
+    const turbowasm_component_host_imports *owner=public_host_owner(graph,identity,provider_context);
+    return owner!=NULL?turbowasm_component_host_resource_kind(graph,identity,owner):0u;
+}
+
+turbowasm_status turbowasm_component_import_borrow_get(
+    const turbowasm_component_type_graph *graph,const turbowasm_component_value *value,
+    const void *provider_context,uint32_t kind,uint32_t *out_handle) {
+    if(value==NULL||out_handle==NULL||kind==0u)return TURBOWASM_INVALID_ARGUMENT;
+    if(value->kind!=TURBOWASM_COMPONENT_TYPE_BORROW||value->as.resource_rep.kind!=TURBOWASM_VALUE_I32||
+        value->release!=component_import_resource_release)return TURBOWASM_TYPE_MISMATCH;
+    const turbowasm_component_host_imports *owner=public_host_owner(graph,value->resource_identity,provider_context);
+    if(owner==NULL||turbowasm_component_host_resource_kind(graph,value->resource_identity,owner)!=kind)
+        return TURBOWASM_TYPE_MISMATCH;
+    *out_handle=(uint32_t)value->as.resource_rep.as.i32;
+    return TURBOWASM_OK;
+}
+
+turbowasm_status turbowasm_component_import_result_own(
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_id function_type,
+    turbowasm_component_value *out,const void *provider_context,uint32_t kind,uint32_t handle) {
+    if(graph==NULL||graph->view==NULL||graph->view->exec==NULL||out==NULL||
+        out->kind!=TURBOWASM_COMPONENT_TYPE_UNDEFINED||kind==0u)
+        return TURBOWASM_INVALID_ARGUMENT;
+    const turbowasm_component_type *function=turbowasm_component_type_graph_get(graph,function_type);
+    if(function==NULL||function->kind!=TURBOWASM_COMPONENT_TYPE_FUNCTION||!function->as.function.has_result)
+        return TURBOWASM_TYPE_MISMATCH;
+    turbowasm_component_type_ref ref=function->as.function.result;
+    const turbowasm_component_type *type=ref.kind==TURBOWASM_COMPONENT_TYPE_REF_INDEXED?
+        turbowasm_component_type_graph_get(graph,ref.as.indexed):NULL;
+    bool wrapped=type!=NULL&&type->kind==TURBOWASM_COMPONENT_TYPE_RESULT;
+    if(wrapped) {
+        if(!type->as.result.has_ok)return TURBOWASM_TYPE_MISMATCH;
+        ref=type->as.result.ok;
+        type=ref.kind==TURBOWASM_COMPONENT_TYPE_REF_INDEXED?
+            turbowasm_component_type_graph_get(graph,ref.as.indexed):NULL;
+    }
+    if(type==NULL||type->kind!=TURBOWASM_COMPONENT_TYPE_OWN)return TURBOWASM_TYPE_MISMATCH;
+    uint64_t identity=component_import_router_resource_declaration(graph,ref);
+    const turbowasm_component_host_imports *owner=public_host_owner(graph,identity,provider_context);
+    if(owner==NULL||turbowasm_component_host_resource_kind(graph,identity,owner)!=kind)
+        return TURBOWASM_TYPE_MISMATCH;
+    turbowasm_status status=owner->resource_check(owner->context,kind,handle);
+    if(status!=TURBOWASM_OK)return status;
+
+    component_import_resource_loan *loan=turbowasm_rt_calloc(1u,sizeof(*loan));
+    if(loan==NULL)return TURBOWASM_OUT_OF_MEMORY;
+    turbowasm_component_value *leaf=wrapped?turbowasm_rt_calloc(1u,sizeof(*leaf)):out;
+    if(leaf==NULL){turbowasm_rt_free(loan);return TURBOWASM_OUT_OF_MEMORY;}
+    loan->exec=graph->view->exec;loan->identity=identity;
+    loan->rep=(turbowasm_value){.kind=TURBOWASM_VALUE_I32,.as.i32=(int32_t)handle};
+    *leaf=(turbowasm_component_value){.kind=TURBOWASM_COMPONENT_TYPE_OWN,.as.resource_rep=loan->rep,
+        .release=component_import_resource_release,.release_context=loan,.resource_identity=identity};
+    if(wrapped){out->kind=TURBOWASM_COMPONENT_TYPE_RESULT;out->as.result.case_index=0u;out->as.result.payload=leaf;}
+    return TURBOWASM_OK;
 }
 
 static turbowasm_status component_import_router_resource_lower(
@@ -2555,6 +2751,9 @@ static turbowasm_status component_import_router_init(
         import_sets,
         import_set_count * sizeof(*exec->import_sets));
     exec->import_set_count = (uint32_t)import_set_count;
+    for(i=0u;i<import_set_count;++i)
+        if(exec->import_sets[i].public_host.can_bind!=NULL)
+            exec->import_sets[i].context=&exec->import_sets[i].public_host;
 
     memset(&exec->imports, 0, sizeof(exec->imports));
     exec->imports.context = exec;
@@ -2866,13 +3065,16 @@ static turbowasm_status initialize_exec(
 
     /* Reuse the existing per-exec type view for synchronous host resources.
      * Only async execution changes generative type-key semantics. */
-    bool needs_view = limits != NULL;
-    for (size_t j = 0u; j < import_set_count; ++j)
+    bool needs_view = limits != NULL, bind_imports = limits != NULL;
+    for (size_t j = 0u; j < import_set_count; ++j) {
         if (import_sets[j].resource_claim != NULL) needs_view = true;
+        if (import_sets[j].public_host.resource_kind != NULL) bind_imports = true;
+    }
     if (needs_view) {
         status = turbowasm_component_type_view_create(binary, limits != NULL, &exec->type_view);
         if (status != TURBOWASM_OK) goto fail;
         if (exec->type_view != NULL) {
+            exec->type_view->exec=exec;
             binary = &exec->type_view->binary;
             exec->binary = binary;
         }
@@ -2882,7 +3084,7 @@ static turbowasm_status initialize_exec(
         exec, import_sets, import_set_count);
     if (status != TURBOWASM_OK)
         goto fail;
-    if (limits != NULL) {
+    if (bind_imports) {
         status = turbowasm_component_exec_resource_imports_init(exec);
         if (status != TURBOWASM_OK) goto fail;
     }
@@ -3165,7 +3367,7 @@ static turbowasm_status initialize_exec(
     return TURBOWASM_OK;
 
 fail:
-    destroy_partial(exec);
+    (void)destroy_partial(exec);
     turbowasm_runtime_scope_leave(scope);
     return status;
 }
@@ -3227,8 +3429,7 @@ turbowasm_status turbowasm_component_exec_destroy(
         status = turbowasm_component_task_domain_destroy(&exec->task_domain);
         if (status != TURBOWASM_OK) return status;
     }
-    destroy_partial(exec);
-    return TURBOWASM_OK;
+    return destroy_partial(exec);
 }
 
 turbowasm_status turbowasm_component_exec_async_export(const turbowasm_component_exec *exec,

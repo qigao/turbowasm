@@ -153,7 +153,7 @@ spec("canonical indirect parameter lowering") {
         for(unsigned wide=0u;wide<2u;++wide) {
             turbowasm_component component={0};
             turbowasm_component_instance instance={0};
-            turbowasm_component_host_imports imports[2]={{NULL,can_bind,host_wide},{NULL,can_bind,host_wide}};
+            turbowasm_component_host_imports imports[2]={{.can_bind=can_bind,.invoke=host_wide},{.can_bind=can_bind,.invoke=host_wide}};
             turbowasm_component_host_value out={0};
             turbowasm_trap trap=TURBOWASM_TRAP_NONE;
             size_t count=0u,baseline;
@@ -199,7 +199,7 @@ spec("canonical indirect parameter lowering") {
            own/borrow Component rather than accidentally accepting its types. */
         turbowasm_component component={0};
         turbowasm_component_instance instance={0};
-        const turbowasm_component_host_imports imports={NULL,can_bind,host_wide};
+        const turbowasm_component_host_imports imports={.can_bind=can_bind,.invoke=host_wide};
         check_equal(turbowasm_component_load_borrowed_with_config(&component,
             component_wasi_resources_bytes,sizeof component_wasi_resources_bytes,&config),TURBOWASM_OK);
         check_equal(turbowasm_component_instance_create_with_host_imports(&instance,&component,&imports,1u),TURBOWASM_UNSUPPORTED);

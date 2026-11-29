@@ -133,9 +133,13 @@ typedef struct turbowasm_component_exec_imports {
      * router selects one owner before calling any resource operation. */
     bool (*resource_claim)(void *context, const turbowasm_component_type_graph *graph,
         uint64_t resource_identity);
-    /* Public value-only admission cannot claim resource/endpoint signatures. */
-    bool value_only;
+    /* Public host descriptor copied into exec-owned import_sets. Its address
+     * is the nominal host owner; private capability sets leave it zero. */
+    turbowasm_component_host_imports public_host;
 } turbowasm_component_exec_imports;
+
+void turbowasm_component_exec_adapt_host_import(turbowasm_component_exec_imports *out,
+    const turbowasm_component_host_imports *source);
 
 typedef struct turbowasm_component_exec_canon_lower_context {
     struct turbowasm_component_exec *exec;

@@ -640,10 +640,20 @@ Canonical ABI, traps and host wait execution are the existing implementation,
 not an application-specific dispatch or alternate codec. A callback can use
 the retained `turbowasm_host_call_wait` protocol through a resumable call.
 
-This slice intentionally admits synchronous resource-free signatures only;
-arbitrary imported own/borrow resources, endpoint signatures, async-typed host
-imports and combining application imports with the specialized WASI02 public
-constructor are not yet exposed by this registration API. The database WIT
-adapter requires the next resource-ownership gate. See
+The public descriptor also supports named resource registration through
+`resource_kind`, `resource_check`, and `resource_drop`. The existing
+exec-local nominal binding table resolves actual imported interface resource
+names, not numeric handles or registration order. This first resource slice
+admits top-level borrow parameters and direct own or `result<own<T>,E>`
+results, with resource-free E. The checked borrow getter exposes only a
+provider-local token; `turbowasm_component_import_result_own` transfers a fresh
+provider obligation only on success. The existing staged resource owner
+retains the obligation until canonical publication completes; failure drops
+once. Explicit drops consume and report the destructor status. The legacy
+void public instance destroy has no status channel; final destruction drains
+remaining bound imported owners, while internal destruction reports the first
+error. Own arguments, arbitrary nested resource aggregates, endpoints,
+async-typed host imports and WASI02-plus-application public composition
+remain outside this slice. See
 `wasm/tests/component_indirect_lower_test.c` for the actual non-WASI typed
 provider and public registration regression (memory32/memory64).

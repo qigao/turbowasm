@@ -1469,7 +1469,7 @@ turbowasm_status turbowasm_component_import_result_set(const turbowasm_component
         !turbowasm_component_import_signature_get(graph,function_type,&sig)||!sig.has_result)
         return TURBOWASM_INVALID_ARGUMENT;
     if(!turbowasm_component_value_type_features(graph,sig.result,&features)||
-        (features&(TURBOWASM_COMPONENT_VALUE_RESOURCES|TURBOWASM_COMPONENT_VALUE_ENDPOINTS)))
+        (features&TURBOWASM_COMPONENT_VALUE_ENDPOINTS))
         return TURBOWASM_UNSUPPORTED;
     turbowasm_status status=visit_public_resources(value,0u,reject_import_resource,NULL);
     if(status!=TURBOWASM_OK)return status;
@@ -1897,8 +1897,13 @@ static turbowasm_status component_instance_create(
         (imports != NULL && host_imports != NULL) || import_count>UINT32_MAX ||
         import_count>SIZE_MAX/sizeof(*adapted))
         return TURBOWASM_INVALID_ARGUMENT;
-    if(host_imports!=NULL)for(size_t i=0u;i<import_count;++i)
-        if(host_imports[i].can_bind==NULL||host_imports[i].invoke==NULL)return TURBOWASM_INVALID_ARGUMENT;
+    if(host_imports!=NULL)for(size_t i=0u;i<import_count;++i) {
+        const turbowasm_component_host_imports *host=&host_imports[i];
+        if(host->can_bind==NULL||host->invoke==NULL||
+            ((host->resource_kind!=NULL||host->resource_check!=NULL||host->resource_drop!=NULL)&&
+             (host->resource_kind==NULL||host->resource_check==NULL||host->resource_drop==NULL)))
+            return TURBOWASM_INVALID_ARGUMENT;
+    }
 
     component_state = turbowasm_component_public_impl_get(component);
     if (component_state == NULL)
@@ -1923,10 +1928,7 @@ static turbowasm_status component_instance_create(
     }
     if(adapted!=NULL) {
         for(size_t i=0u;i<import_count;++i) {
-            adapted[i].context=host_imports[i].context;
-            adapted[i].can_bind=host_imports[i].can_bind;
-            adapted[i].invoke=host_imports[i].invoke;
-            adapted[i].value_only=true;
+            turbowasm_component_exec_adapt_host_import(&adapted[i],&host_imports[i]);
         }
         imports=adapted;
     }
