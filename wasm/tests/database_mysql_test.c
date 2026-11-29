@@ -10,16 +10,18 @@
 #endif
 
 static const uint32_t masks[]={TW_DB_MASK(TW_DB_I64),TW_DB_MASK(TW_DB_BLOB)};
+static const uint32_t wait_masks[]={TW_DB_MASK(TW_DB_I64),TW_DB_MASK(TW_DB_I64)};
 static const tw_db_template writable[]={
     {"item.put",TW_DB_MASK(TW_DB_EXECUTE),masks,2},
     {"item.get",TW_DB_MASK(TW_DB_QUERY),masks,1}
 };
 static const tw_db_template readable[]={
-    {"item.get",TW_DB_MASK(TW_DB_QUERY),masks,1}
+    {"item.get",TW_DB_MASK(TW_DB_QUERY),masks,1},
+    {"item.wait",TW_DB_MASK(TW_DB_QUERY),wait_masks,2}
 };
 static const tw_db_alias aliases[]={
     {"mysql",TW_DB_SQL,TW_DB_MASK(TW_DB_ISOLATION_READ_COMMITTED),0,writable,2},
-    {"readonly",TW_DB_SQL,0,0,readable,1},
+    {"readonly",TW_DB_SQL,0,0,readable,2},
     {"bad.tls",TW_DB_SQL,0,0,NULL,0}
 };
 static const tw_db_policy policy={{128,24,64,4,3,16},aliases,3};
@@ -31,6 +33,12 @@ static const uint8_t put[]={8,0,0,0,'i','t','e','m','.','p','u','t',2,0,0,0,
     TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0,TW_DB_BLOB,4,0,0,0,0,0xff,0x61,0};
 static const uint8_t get[]={8,0,0,0,'i','t','e','m','.','g','e','t',1,0,0,0,
     TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0};
+/* Same known row, with a host-installed read-only delay parameter. The
+ * second I64 payload starts at byte 35. */
+static const uint8_t wait_query[]={9,0,0,0,'i','t','e','m','.','w','a','i','t',2,0,0,0,
+    TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0,
+    TW_DB_I64,8,0,0,0,0,0,0,0,0,0,0,0};
+enum { WAIT_SECONDS_OFFSET=35, SERVER_WAIT_SECONDS=20, MYSQL_TIMEOUT_MS=4000 };
 static const uint8_t isolation[]={TW_DB_ISOLATION_READ_COMMITTED,0,0,0};
 static const uint8_t default_isolation[]={0,0,0,0};
 static const uint8_t one_row[]={1,0,0,0};
@@ -60,7 +68,9 @@ typedef struct fixture {
     sync_cond_t gate_cond;
     commit_gate gate;
     bool gate_entered, gate_released;
-    unsigned native_writes;
+    unsigned native_writes,native_queries;
+    uint64_t last_query_ns;
+    bool last_query_interrupted;
 } fixture;
 
 /* Test-only barrier at the real ORM boundary, not a replacement provider.
@@ -115,7 +125,16 @@ static tw_db_worker_result execute(void *context,const tw_db_worker_call *call,
     const tw_db_opcode op=call->work.request.opcode;
     if(op==TW_DB_COMMIT)pause_commit(f,GATE_BEFORE_COMMIT);
     if(op==TW_DB_EXECUTE)++f->native_writes;
+    uint64_t started=0;
+    if(op==TW_DB_QUERY) {
+        ++f->native_queries;
+        started=hrtime();
+    }
     tw_db_worker_result out=tw_db_orm_execute(&f->provider,call,bytes,capacity);
+    if(op==TW_DB_QUERY) {
+        f->last_query_ns=hrtime()-started;
+        f->last_query_interrupted=call->interrupted(call->interrupt_context);
+    }
     if(op==TW_DB_COMMIT)pause_commit(f,GATE_AFTER_COMMIT);
     return out;
 }
@@ -151,9 +170,9 @@ static void command(fixture *f,uint64_t owner,uint8_t id) {
     check_bytes(&f->instance,op,affected,sizeof affected);
     single(&f->instance,DROP,op,TW_DB_OK);
 }
-static uint64_t query(fixture *f,uint64_t owner,uint8_t id,bool exists) {
-    uint8_t request[sizeof get];memcpy(request,get,sizeof get);request[21]=id;
-    uint64_t op=issue(f,TW_DB_QUERY,owner,request,sizeof request);
+static uint64_t query_request(fixture *f,uint64_t owner,const uint8_t *request,
+    size_t size,uint8_t id,bool exists) {
+    uint64_t op=issue(f,TW_DB_QUERY,owner,request,size);
     check_bytes(&f->instance,op,exists?metadata:empty_metadata,
         exists?sizeof metadata:sizeof empty_metadata);
     uint64_t cursor=take(&f->instance,op);
@@ -164,6 +183,10 @@ static uint64_t query(fixture *f,uint64_t owner,uint8_t id,bool exists) {
     } else check_bytes(&f->instance,op,eof,sizeof eof);
     single(&f->instance,DROP,op,TW_DB_OK);
     return cursor;
+}
+static uint64_t query(fixture *f,uint64_t owner,uint8_t id,bool exists) {
+    uint8_t request[sizeof get];memcpy(request,get,sizeof get);request[21]=id;
+    return query_request(f,owner,request,sizeof request,id,exists);
 }
 static void close_ok(fixture *f,uint64_t resource,tw_db_opcode code) {
     finish_ok(&f->bridge,&f->worker,&f->wake,&f->instance,resource,code);
@@ -229,6 +252,43 @@ static uint64_t qualify_commit_cancellation(fixture *f,uint64_t sql,uint64_t ro)
     return ro;
 }
 
+static uint64_t qualify_read_timeout(fixture *f,uint64_t sql,uint64_t ro) {
+    /* Prove the exact statement and parameter encoding work without delay.
+       The second invocation waits on a real server response, not a test
+       barrier or a simulated provider. No guest cancellation is requested. */
+    close_ok(f,query_request(f,ro,wait_query,sizeof wait_query,7,true),TW_DB_CLOSE);
+    uint8_t request[sizeof wait_query];memcpy(request,wait_query,sizeof request);
+    request[WAIT_SECONDS_OFFSET]=SERVER_WAIT_SECONDS;
+    unsigned before=f->native_queries;
+    uint64_t op=issue(f,TW_DB_QUERY,ro,request,sizeof request);
+    receipt(&f->instance,op,TW_DB_OUTCOME_UNKNOWN,0);
+    fprintf(stderr,"MySQL %s delayed SELECT native elapsed=%" PRIu64
+        " ns interrupted=%u\n",TEST_TABLE,f->last_query_ns,
+        (unsigned)f->last_query_interrupted);
+    assert(f->native_queries==before+1&&!f->last_query_interrupted);
+    /* The configured native I/O timeout is 4s; the server waits 20s and the
+       worker deadline is 30s. Reject both immediate errors and a completed
+       delayed SELECT, while allowing scheduling and checked shutdown overhead. */
+    assert(f->last_query_ns>=UINT64_C(1000000000)&&
+        f->last_query_ns<UINT64_C(12000000000));
+
+    turbowasm_value a=i64(op),r[2];call(&f->instance,TAKE,&a,1,r,2);
+    assert(r[0].as.i32==TW_DB_WRONG_STATE&&!r[1].as.i64);
+    single(&f->instance,DROP,op,TW_DB_OK);
+    assert(submit(&f->instance,TW_DB_QUERY,ro,get,sizeof get,TW_DB_WRONG_STATE)==0);
+    assert(f->native_queries==before+1);
+
+    /* Failure cannot poison the independent writer or consume its handles.
+       The quarantined logical connection permits only explicit checked CLOSE. */
+    verify(f,sql,7,true);
+    close_ok(f,ro,TW_DB_CLOSE);
+    assert(submit(&f->instance,TW_DB_QUERY,ro,get,sizeof get,TW_DB_INVALID_HANDLE)==0);
+    uint64_t reopened=open_alias(f,readonly_alias,sizeof readonly_alias);
+    assert(reopened!=ro);
+    close_ok(f,query_request(f,reopened,wait_query,sizeof wait_query,7,true),TW_DB_CLOSE);
+    return reopened;
+}
+
 int main(void) {
     const char *root=required("TURBODB_ROOT");
     char driver[4096];
@@ -248,14 +308,15 @@ int main(void) {
         "INSERT INTO " TEST_TABLE "(id,payload) VALUES(?1,?2)",
         "SELECT id,payload,n FROM " TEST_TABLE " WHERE id=?1"
     };
-    const char *const reads[]={writes[1]};
+    const char *const reads[]={writes[1],
+        "SELECT id,payload,n FROM " TEST_TABLE " WHERE id=?1 AND SLEEP(?2)=0"};
     tw_db_orm_alias native[]={
         {.statements=writes,.statement_count=2,.source.mysql=writer},
-        {.read_only=true,.statements=reads,.statement_count=1,.source.mysql=reader},
+        {.read_only=true,.statements=reads,.statement_count=2,.source.mysql=reader},
         {.source.mysql=bad}
     };
     const tw_db_orm_config config={TW_DB_ORM_MYSQL,driver,native,3,2,1,1,16384,
-        4000,8,4096,4096,65536};
+        MYSQL_TIMEOUT_MS,8,4096,4096,65536};
     fixture f={0};
     sync_mutex_init(&f.gate_mutex);sync_cond_init(&f.gate_cond);
     /* An incomplete or downgraded host TLS config is rejected before load. */
@@ -307,6 +368,7 @@ int main(void) {
     tx=begin(&f,sql);command(&f,tx,12);close_ok(&f,tx,TW_DB_ROLLBACK);
     verify(&f,ro,12,false);
     ro=qualify_commit_cancellation(&f,sql,ro);
+    ro=qualify_read_timeout(&f,sql,ro);
     /* A server duplicate-key error cannot be replayed as successful work. */
     op=issue(&f,TW_DB_EXECUTE,sql,put,sizeof put);
     receipt(&f.instance,op,TW_DB_OUTCOME_UNKNOWN,0);single(&f.instance,DROP,op,TW_DB_OK);
