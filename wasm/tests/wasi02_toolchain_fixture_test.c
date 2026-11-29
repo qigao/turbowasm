@@ -411,6 +411,176 @@ static void run_shared_resource_fixtures(turbowasm_wasi02 *wasi02,fixture_probe 
     fprintf(stderr,"WASI02 shared context: %u overlapping nominal declaration; parked stream survived TCP create/drop and peer destruction\n",overlaps);
 }
 
+/* Explicit binary regression (not a generated toolchain corpus artifact):
+ * import wasi:clocks/monotonic-clock@0.2.8.now -> u64;
+ * import example:counter/store@0.1.0: resource counter, open()->own<counter>,
+ * [method]counter.read(borrow<counter>)->u64. Canon lower all three and drop.
+ * Core run = now()+read(open()); drop; return sum. Core trap = open;
+ * discard the integer handle and trap, leaving the owned resource in guest
+ * storage. Both exports canon lift as ()->u64.
+ */
+static const uint8_t mixed_component[] = {
+    0x00,0x61,0x73,0x6d,0x0d,0x00,0x01,0x00,0x07,0x10,0x01,0x42,
+    0x02,0x01,0x40,0x00,0x00,0x77,0x04,0x00,0x03,0x6e,0x6f,0x77,
+    0x01,0x00,0x0a,0x26,0x01,0x00,0x21,0x77,0x61,0x73,0x69,0x3a,
+    0x63,0x6c,0x6f,0x63,0x6b,0x73,0x2f,0x6d,0x6f,0x6e,0x6f,0x74,
+    0x6f,0x6e,0x69,0x63,0x2d,0x63,0x6c,0x6f,0x63,0x6b,0x40,0x30,
+    0x2e,0x32,0x2e,0x38,0x05,0x00,0x07,0x47,0x01,0x42,0x07,0x04,
+    0x00,0x07,0x63,0x6f,0x75,0x6e,0x74,0x65,0x72,0x03,0x01,0x01,
+    0x69,0x00,0x01,0x68,0x00,0x01,0x40,0x00,0x00,0x01,0x01,0x40,
+    0x01,0x04,0x73,0x65,0x6c,0x66,0x02,0x00,0x77,0x04,0x00,0x04,
+    0x6f,0x70,0x65,0x6e,0x01,0x03,0x04,0x00,0x14,0x5b,0x6d,0x65,
+    0x74,0x68,0x6f,0x64,0x5d,0x63,0x6f,0x75,0x6e,0x74,0x65,0x72,
+    0x2e,0x72,0x65,0x61,0x64,0x01,0x04,0x0a,0x20,0x01,0x00,0x1b,
+    0x65,0x78,0x61,0x6d,0x70,0x6c,0x65,0x3a,0x63,0x6f,0x75,0x6e,
+    0x74,0x65,0x72,0x2f,0x73,0x74,0x6f,0x72,0x65,0x40,0x30,0x2e,
+    0x31,0x2e,0x30,0x05,0x01,0x06,0x33,0x04,0x03,0x00,0x01,0x07,
+    0x63,0x6f,0x75,0x6e,0x74,0x65,0x72,0x01,0x00,0x00,0x03,0x6e,
+    0x6f,0x77,0x01,0x00,0x01,0x04,0x6f,0x70,0x65,0x6e,0x01,0x00,
+    0x01,0x14,0x5b,0x6d,0x65,0x74,0x68,0x6f,0x64,0x5d,0x63,0x6f,
+    0x75,0x6e,0x74,0x65,0x72,0x2e,0x72,0x65,0x61,0x64,0x08,0x0f,
+    0x04,0x01,0x00,0x00,0x00,0x01,0x00,0x01,0x00,0x01,0x00,0x02,
+    0x00,0x03,0x02,0x01,0x75,0x00,0x61,0x73,0x6d,0x01,0x00,0x00,
+    0x00,0x01,0x12,0x04,0x60,0x00,0x01,0x7e,0x60,0x00,0x01,0x7f,
+    0x60,0x01,0x7f,0x01,0x7e,0x60,0x01,0x7f,0x00,0x02,0x24,0x04,
+    0x01,0x70,0x03,0x6e,0x6f,0x77,0x00,0x00,0x01,0x70,0x04,0x6f,
+    0x70,0x65,0x6e,0x00,0x01,0x01,0x70,0x04,0x72,0x65,0x61,0x64,
+    0x00,0x02,0x01,0x70,0x04,0x64,0x72,0x6f,0x70,0x00,0x03,0x03,
+    0x03,0x02,0x00,0x00,0x07,0x0e,0x02,0x03,0x72,0x75,0x6e,0x00,
+    0x04,0x04,0x74,0x72,0x61,0x70,0x00,0x05,0x0a,0x1c,0x02,0x13,
+    0x01,0x01,0x7f,0x10,0x01,0x21,0x00,0x10,0x00,0x20,0x00,0x10,
+    0x02,0x7c,0x20,0x00,0x10,0x03,0x0b,0x06,0x00,0x10,0x01,0x1a,
+    0x00,0x0b,0x02,0x25,0x02,0x01,0x04,0x03,0x6e,0x6f,0x77,0x00,
+    0x00,0x04,0x6f,0x70,0x65,0x6e,0x00,0x01,0x04,0x72,0x65,0x61,
+    0x64,0x00,0x02,0x04,0x64,0x72,0x6f,0x70,0x00,0x03,0x00,0x00,
+    0x01,0x01,0x70,0x12,0x00,0x06,0x10,0x02,0x00,0x00,0x01,0x03,
+    0x72,0x75,0x6e,0x00,0x00,0x01,0x04,0x74,0x72,0x61,0x70,0x07,
+    0x05,0x01,0x40,0x00,0x00,0x77,0x08,0x0b,0x02,0x00,0x00,0x04,
+    0x00,0x03,0x00,0x00,0x05,0x00,0x03,0x0b,0x12,0x02,0x00,0x03,
+    0x72,0x75,0x6e,0x01,0x03,0x00,0x00,0x04,0x74,0x72,0x61,0x70,
+    0x01,0x04,0x00,
+};
+
+typedef struct app_probe {
+    uint32_t next,live,opens,reads,drops;
+    bool claim_wasi_function,claim_wasi_resource;
+} app_probe;
+enum { APP_COUNTER=1 };
+
+static bool app_name_is(turbowasm_component_name n,const char *s) {
+    return n.size==strlen(s)&&memcmp(n.bytes,s,n.size)==0;
+}
+
+static uint32_t app_kind(void *context,turbowasm_component_name iface,turbowasm_component_name name) {
+    app_probe *p=context;
+    if(app_name_is(iface,"example:counter/store@0.1.0")&&app_name_is(name,"counter"))return APP_COUNTER;
+    if(p->claim_wasi_resource&&app_name_is(iface,"wasi:sockets/tcp@0.2.8")&&app_name_is(name,"tcp-socket"))
+        return APP_COUNTER;
+    return 0u;
+}
+
+static turbowasm_status app_check(void *context,uint32_t kind,uint32_t handle) {
+    app_probe *p=context;
+    return kind==APP_COUNTER&&handle!=0u&&p->live==handle?TURBOWASM_OK:TURBOWASM_TRAPPED;
+}
+
+static turbowasm_status app_drop(void *context,uint32_t kind,uint32_t handle) {
+    app_probe *p=context;
+    turbowasm_status status=app_check(context,kind,handle);
+    if(status!=TURBOWASM_OK)return status;
+    p->live=0u;++p->drops;return TURBOWASM_OK;
+}
+
+static bool app_type(const turbowasm_component_type_graph *graph,turbowasm_component_type_ref ref,
+    turbowasm_component_type_kind kind) {
+    turbowasm_component_import_type_info info;
+    return turbowasm_component_import_type_get(graph,ref,&info)&&info.kind==kind;
+}
+
+static bool app_can_bind(void *context,turbowasm_component_name iface,turbowasm_component_name function,
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_id type) {
+    app_probe *p=context;
+    turbowasm_component_import_signature sig;
+    if(!turbowasm_component_import_signature_get(graph,type,&sig)||sig.is_async||!sig.has_result)return false;
+    if(p->claim_wasi_function&&app_name_is(iface,"wasi:clocks/monotonic-clock@0.2.8")&&app_name_is(function,"now"))
+        return sig.parameter_count==0u&&app_type(graph,sig.result,TURBOWASM_COMPONENT_TYPE_U64);
+    if(!app_name_is(iface,"example:counter/store@0.1.0"))return false;
+    if(app_name_is(function,"open"))
+        return sig.parameter_count==0u&&app_type(graph,sig.result,TURBOWASM_COMPONENT_TYPE_OWN)&&
+            turbowasm_component_import_resource_type_kind(graph,sig.result,p)==APP_COUNTER;
+    return app_name_is(function,"[method]counter.read")&&sig.parameter_count==1u&&
+        app_type(graph,sig.parameters[0],TURBOWASM_COMPONENT_TYPE_BORROW)&&
+        turbowasm_component_import_resource_type_kind(graph,sig.parameters[0],p)==APP_COUNTER&&
+        app_type(graph,sig.result,TURBOWASM_COMPONENT_TYPE_U64);
+}
+
+static turbowasm_status app_invoke(void *context,turbowasm_host_call *call,
+    turbowasm_component_name iface,turbowasm_component_name function,
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_id type,
+    const turbowasm_component_value *args,size_t count,turbowasm_component_value *out,turbowasm_trap *trap) {
+    app_probe *p=context;
+    (void)call;(void)iface;
+    *trap=TURBOWASM_TRAP_NONE;
+    if(app_name_is(function,"open")) {
+        assert(count==0u&&p->live==0u);
+        uint32_t handle=++p->next;p->live=handle;++p->opens;
+        turbowasm_status status=turbowasm_component_import_result_own(graph,type,out,p,APP_COUNTER,handle);
+        if(status!=TURBOWASM_OK)assert(app_drop(p,APP_COUNTER,handle)==TURBOWASM_OK);
+        return status;
+    }
+    assert(app_name_is(function,"[method]counter.read")&&count==1u);
+    uint32_t handle=0u;
+    assert(turbowasm_component_import_borrow_get(graph,turbowasm_component_import_argument_at(args,count,0u),
+        p,APP_COUNTER,&handle)==TURBOWASM_OK);
+    assert(handle==p->live);++p->reads;
+    turbowasm_component_host_value value={.kind=TURBOWASM_COMPONENT_HOST_U64,.as.u64=23u};
+    return turbowasm_component_import_result_set(graph,type,out,&value);
+}
+
+static void run_application_composition(turbowasm_wasi02 *wasi,fixture_probe *native) {
+    app_probe app={0};
+    turbowasm_component component={0};
+    turbowasm_component_instance instance={0};
+    turbowasm_component_host_imports imports={.context=&app,.can_bind=app_can_bind,.invoke=app_invoke,
+        .resource_kind=app_kind,.resource_check=app_check,.resource_drop=app_drop};
+    turbowasm_component_host_value result={0};
+    size_t count=0u;
+    turbowasm_trap trap=TURBOWASM_TRAP_NONE;
+    const uint32_t clocks=native->clock_calls;
+    assert(turbowasm_component_load_borrowed(&component,mixed_component,sizeof mixed_component)==TURBOWASM_OK);
+    assert(turbowasm_wasi02_component_instance_create(&instance,&component,wasi)==TURBOWASM_LINK_ERROR);
+    assert(instance.impl==NULL&&app.opens==0u&&native->clock_calls==clocks);
+    app.claim_wasi_function=true;
+    assert(turbowasm_wasi02_component_instance_create_with_host_imports(&instance,&component,wasi,&imports,1u)==TURBOWASM_LINK_ERROR);
+    assert(instance.impl==NULL&&app.opens==0u&&native->clock_calls==clocks);
+    app.claim_wasi_function=false;
+    assert(turbowasm_wasi02_component_instance_create_with_host_imports(&instance,&component,wasi,&imports,1u)==TURBOWASM_OK);
+    assert(turbowasm_wasi02_destroy(wasi)==TURBOWASM_INVALID_ARGUMENT);
+    assert(turbowasm_component_instance_invoke(&instance,run_name(),NULL,0u,&result,1u,&count,&trap)==TURBOWASM_OK);
+    assert(trap==TURBOWASM_TRAP_NONE&&count==1u&&result.kind==TURBOWASM_COMPONENT_HOST_U64);
+    assert(result.as.u64==native->clock_value+23u&&native->clock_calls==clocks+1u);
+    assert(app.opens==1u&&app.reads==1u&&app.drops==1u&&app.live==0u);
+    assert(turbowasm_component_host_value_destroy(&result)==TURBOWASM_OK);
+
+    /* Trap after own publication: final instance teardown must retire the
+       app resource even though guest code never executes its drop. */
+    assert(turbowasm_component_instance_invoke(&instance,(turbowasm_name){(const uint8_t *)"trap",4u},
+        NULL,0u,&result,1u,&count,&trap)==TURBOWASM_TRAPPED);
+    assert(app.opens==2u&&app.drops==1u&&app.live==2u);
+    turbowasm_component_instance_destroy(&instance);
+    assert(app.drops==2u&&app.live==0u&&app_check(&app,APP_COUNTER,2u)==TURBOWASM_TRAPPED);
+    turbowasm_component_destroy(&component);
+
+    /* An application may not claim a native resource declaration, even
+       without a matching function callback. Reject before any Core start. */
+    app.claim_wasi_resource=true;
+    assert(turbowasm_component_load_borrowed(&component,turbowasm_wasi02_fixture_socket_create_tcp,
+        turbowasm_wasi02_fixture_socket_create_tcp_size)==TURBOWASM_OK);
+    assert(turbowasm_wasi02_component_instance_create_with_host_imports(&instance,&component,wasi,&imports,1u)==TURBOWASM_LINK_ERROR);
+    assert(instance.impl==NULL&&app.opens==2u&&app.drops==2u);
+    turbowasm_component_destroy(&component);
+}
+
 static void run_exit_fixture(
     turbowasm_wasi02 *wasi02) {
     turbowasm_component component = {0};
@@ -527,8 +697,9 @@ int main(void) {
                turbowasm_wasi02_fixture_socket_instance_network_size,
                TURBOWASM_COMPONENT_HOST_U32) == 1u);
     run_shared_resource_fixtures(&wasi02,&probe);
+    run_application_composition(&wasi02,&probe);
 
-    assert(probe.clock_calls == 1u);
+    assert(probe.clock_calls == 2u);
     assert(probe.random_calls == 1u);
     assert(probe.exit_calls == 1u);
     assert(probe.exit_success);

@@ -136,7 +136,10 @@ typedef struct turbowasm_component_exec_imports {
     /* Public host descriptor copied into exec-owned import_sets. Its address
      * is the nominal host owner; private capability sets leave it zero. */
     turbowasm_component_host_imports public_host;
+    bool public_wasi_reserved;
 } turbowasm_component_exec_imports;
+
+bool turbowasm_component_import_is_wasi(turbowasm_component_name name);
 
 void turbowasm_component_exec_adapt_host_import(turbowasm_component_exec_imports *out,
     const turbowasm_component_host_imports *source);

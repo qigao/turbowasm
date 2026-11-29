@@ -123,6 +123,13 @@ bool turbowasm_component_instance_shutdown_pending_host_wait_private(
 turbowasm_status turbowasm_component_instance_shutdown_complete_host_wait_private(
     turbowasm_component_instance_public_impl *instance, turbowasm_component_shutdown_wait wait, int status);
 
+/* Retained synchronous construction shared by generic and WASI02 public
+ * entry points. Native and public descriptor arrays are combined exactly once. */
+turbowasm_status turbowasm_component_instance_create_with_import_sets_private(
+    turbowasm_component_instance *instance,const turbowasm_component *component,
+    const turbowasm_component_exec_imports *imports,size_t import_count,
+    const turbowasm_component_host_imports *host_imports,size_t host_count);
+
 /* Private retained loader for async host-boundary integration and its wasm/tests. */
 turbowasm_status turbowasm_component_load_async_private(turbowasm_component *component,
     const uint8_t *bytes, size_t size, const turbowasm_runtime_config *config);

@@ -2,6 +2,7 @@
 #define TURBOWASM_WASI02_H
 
 #include <component.h>
+#include <component_import.h>
 #include <link.h>
 #include <runtime.h>
 #include <status.h>
@@ -336,6 +337,16 @@ turbowasm_status turbowasm_wasi02_component_instance_create(
     turbowasm_component_instance *instance,
     const turbowasm_component *component,
     turbowasm_wasi02 *wasi02);
+
+/* Compose native WASI02 with application-defined synchronous imports in the
+ * same canonical execution. Descriptors are copied; application callback
+ * contexts outlive retained calls/values. The wasi: namespace is reserved:
+ * public claims of WASI functions/resources are link errors, even when the
+ * matching native capability is disabled. No override or fallback.
+ * An empty application array is the ordinary WASI02 constructor. */
+turbowasm_status turbowasm_wasi02_component_instance_create_with_host_imports(
+    turbowasm_component_instance *instance,const turbowasm_component *component,
+    turbowasm_wasi02 *wasi02,const turbowasm_component_host_imports *host_imports,size_t host_count);
 
 /* Async instantiation uses the same capability context and retains it until
  * the instance and all suspended calls retire. Options are copied; NULL uses

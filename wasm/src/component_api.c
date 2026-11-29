@@ -1885,7 +1885,7 @@ static turbowasm_status component_instance_create(
     const turbowasm_component_exec_async_limits *limits,
     const turbowasm_component_exec_imports *imports, size_t import_count,
     const turbowasm_component_async_options *options,
-    const turbowasm_component_host_imports *host_imports) {
+    const turbowasm_component_host_imports *host_imports,size_t host_count) {
     turbowasm_component_public_impl *component_state;
     turbowasm_component_exec_imports *adapted=NULL;
     turbowasm_component_instance_public_impl *impl;
@@ -1893,11 +1893,12 @@ static turbowasm_status component_instance_create(
     turbowasm_status status;
 
     if (instance == NULL || component == NULL ||
-        instance->impl != NULL || (import_count != 0u && imports == NULL && host_imports == NULL) ||
-        (imports != NULL && host_imports != NULL) || import_count>UINT32_MAX ||
-        import_count>SIZE_MAX/sizeof(*adapted))
+        instance->impl != NULL || (import_count != 0u && imports == NULL) ||
+        (host_count != 0u && host_imports == NULL) || import_count>UINT32_MAX ||
+        host_count>UINT32_MAX-import_count ||
+        import_count+host_count>SIZE_MAX/sizeof(*adapted))
         return TURBOWASM_INVALID_ARGUMENT;
-    if(host_imports!=NULL)for(size_t i=0u;i<import_count;++i) {
+    for(size_t i=0u;i<host_count;++i) {
         const turbowasm_component_host_imports *host=&host_imports[i];
         if(host->can_bind==NULL||host->invoke==NULL||
             ((host->resource_kind!=NULL||host->resource_check!=NULL||host->resource_drop!=NULL)&&
@@ -1918,19 +1919,23 @@ static turbowasm_status component_instance_create(
         &component_state->binary.config);
     impl = (turbowasm_component_instance_public_impl *)
         turbowasm_rt_calloc(1u, sizeof(*impl));
-    if(impl!=NULL&&host_imports!=NULL&&import_count!=0u)
-        adapted=turbowasm_rt_calloc(import_count,sizeof(*adapted));
-    if (impl == NULL || (host_imports!=NULL&&import_count!=0u&&adapted==NULL)) {
+    if(impl!=NULL&&host_count!=0u)
+        adapted=turbowasm_rt_calloc(import_count+host_count,sizeof(*adapted));
+    if (impl == NULL || (host_count!=0u&&adapted==NULL)) {
         turbowasm_rt_free(impl);
         turbowasm_runtime_scope_leave(scope);
         turbowasm_component_public_impl_release(component_state);
         return TURBOWASM_OUT_OF_MEMORY;
     }
     if(adapted!=NULL) {
-        for(size_t i=0u;i<import_count;++i) {
-            turbowasm_component_exec_adapt_host_import(&adapted[i],&host_imports[i]);
+        if(import_count!=0u)memcpy(adapted,imports,import_count*sizeof(*adapted));
+        for(size_t i=0u;i<host_count;++i) {
+            turbowasm_component_exec_imports *set=&adapted[import_count+i];
+            turbowasm_component_exec_adapt_host_import(set,&host_imports[i]);
+            set->public_wasi_reserved=import_count!=0u;
         }
         imports=adapted;
+        import_count+=host_count;
     }
     turbowasm_runtime_scope_leave(scope);
 
@@ -1981,20 +1986,27 @@ turbowasm_status turbowasm_component_load_async_private(turbowasm_component *com
 
 turbowasm_status turbowasm_component_instance_create(
     turbowasm_component_instance *instance, const turbowasm_component *component) {
-    return component_instance_create(instance, component, NULL, NULL, 0u, NULL,NULL);
+    return component_instance_create(instance, component, NULL, NULL, 0u, NULL,NULL,0u);
 }
 
 turbowasm_status turbowasm_component_instance_create_with_host_imports(
     turbowasm_component_instance *instance,const turbowasm_component *component,
     const turbowasm_component_host_imports *imports,size_t import_count) {
-    return component_instance_create(instance,component,NULL,NULL,import_count,NULL,imports);
+    return component_instance_create(instance,component,NULL,NULL,0u,NULL,imports,import_count);
+}
+
+turbowasm_status turbowasm_component_instance_create_with_import_sets_private(
+    turbowasm_component_instance *instance,const turbowasm_component *component,
+    const turbowasm_component_exec_imports *imports,size_t import_count,
+    const turbowasm_component_host_imports *host_imports,size_t host_count) {
+    return component_instance_create(instance,component,NULL,imports,import_count,NULL,host_imports,host_count);
 }
 
 turbowasm_status turbowasm_component_instance_create_async_private(
     turbowasm_component_instance *instance, const turbowasm_component *component,
     const turbowasm_component_exec_async_limits *limits) {
     if (limits == NULL) return TURBOWASM_INVALID_ARGUMENT;
-    return component_instance_create(instance, component, limits, NULL, 0u, NULL,NULL);
+    return component_instance_create(instance, component, limits, NULL, 0u, NULL,NULL,0u);
 }
 
 turbowasm_status turbowasm_component_instance_create_async_with_import_sets_private(
@@ -2002,7 +2014,7 @@ turbowasm_status turbowasm_component_instance_create_async_with_import_sets_priv
     const turbowasm_component_exec_async_limits *limits,
     const turbowasm_component_exec_imports *imports, size_t import_count) {
     if (limits == NULL) return TURBOWASM_INVALID_ARGUMENT;
-    return component_instance_create(instance, component, limits, imports, import_count, NULL,NULL);
+    return component_instance_create(instance, component, limits, imports, import_count, NULL,NULL,0u);
 }
 
 void turbowasm_component_async_options_init_private(turbowasm_component_async_options *options) {
@@ -2027,7 +2039,7 @@ turbowasm_status turbowasm_component_instance_create_async_with_options_private(
         snapshot.host_bytes == 0u || snapshot.host_bytes == SIZE_MAX)
         return TURBOWASM_INVALID_ARGUMENT;
     limits = (turbowasm_component_exec_async_limits){snapshot.tasks, snapshot.handles};
-    return component_instance_create(instance, component, &limits, imports, import_count, &snapshot,NULL);
+    return component_instance_create(instance, component, &limits, imports, import_count, &snapshot,NULL,0u);
 }
 
 bool turbowasm_component_host_budget_valid(const turbowasm_component_instance_public_impl *instance,
