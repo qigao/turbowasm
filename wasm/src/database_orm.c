@@ -5,6 +5,7 @@
 #include <orm.h>
 #include <orm_runtime.h>
 #include <orm_driver_ops.h>
+#include <core/clock.h>
 #include <threads/threads.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +15,9 @@ typedef struct sql_slot {
     orm_connection_t *connection;
     size_t alias;
     bool transaction_active;
+    orm_async_result_t *async_result;
+    uint64_t async_operation;
+    size_t async_cursor;
 } sql_slot;
 
 typedef enum sql_tx_state {
@@ -30,6 +34,7 @@ typedef struct sql_tx_slot {
 typedef struct sql_cursor_slot {
     tw_db_sql_result result;
     size_t alias;
+    bool reserved; /* private native async materialization credit */
 } sql_cursor_slot;
 
 typedef struct sql_impl {
@@ -165,6 +170,8 @@ static bool create_runtime(sql_impl *p) {
         (p->config.cursors&&!(info.capabilities&ORM_DRIVER_CAP_SELECT))||
         (p->config.transactions&&!(info.capabilities&ORM_DRIVER_CAP_TRANSACTION))||
         !(info.execution_models&ORM_DRIVER_EXEC_CALLER_BLOCKING)||
+        (p->config.driver==TW_DB_ORM_MYSQL&&p->config.cursors&&
+            !(info.execution_models&ORM_DRIVER_EXEC_NATIVE_WAIT))||
         ((p->isolation_mask&TW_DB_MASK(TW_DB_ISOLATION_READ_COMMITTED))&&
             !(info.capabilities&ORM_DRIVER_CAP_READ_COMMITTED))||
         ((p->isolation_mask&TW_DB_MASK(TW_DB_ISOLATION_REPEATABLE_READ))&&
@@ -250,23 +257,100 @@ static orm_value_t bind_value(tw_db_value v) {
     }
 }
 
-static tw_db_worker_result execute_sql(sql_impl *p,sql_slot *s,
+/* Consume one checked native snapshot. Synchronous and asynchronous SQL
+ * share the same projection, limits, metadata and guest cursor publication. */
+static tw_db_worker_result publish_sql_result(sql_impl *p,sql_slot *s,
+    bool query_rows,size_t cursor_index,orm_result_t *native,
+    uint8_t *bytes,size_t capacity) {
+    tw_db_worker_result out=result(TW_DB_OUTCOME_UNKNOWN);
+    if(query_rows) {
+        /* Trusted side-effect-free SELECT. Projection failure after
+           successful native execution creates no resource or mutation. */
+        out=result(TW_DB_FAILED_NO_EFFECT);
+        sql_cursor_slot *c=&p->cursors[cursor_index];
+        size_t written=0;
+        if(tw_db_sql_result_open(&c->result,native,p->limits.rows,
+            p->config.max_columns,p->limits.value_bytes,bytes,capacity,&written)) {
+            c->alias=s->alias;
+            ++p->live_cursors;
+            out=(tw_db_worker_result){TW_DB_SUCCESS,(uintptr_t)(cursor_index+1),written};
+            native=NULL;
+        }
+    } else {
+        orm_error_t error;orm_error_init(&error);
+        uint64_t affected=0;
+        if(orm_result_affected_rows(native,&affected,&error)==ORM_STATUS_OK) {
+            for(unsigned i=0;i<8;++i)bytes[i]=(uint8_t)(affected>>(8u*i));
+            out=(tw_db_worker_result){TW_DB_SUCCESS,0,8};
+        }
+    }
+    if(native)orm_result_destroy(native);
+    return out;
+}
+
+static tw_db_worker_step terminal(tw_db_outcome outcome) {
+    return tw_db_worker_done(result(outcome));
+}
+
+static tw_db_worker_step progress_mysql_query(sql_impl *p,sql_slot *s,
+    const tw_db_worker_call *call,uint8_t *bytes,size_t capacity) {
+    if(!s->async_result||s->async_operation!=call->work.operation)abort();
+    orm_error_t error;orm_error_init(&error);
+    bool complete=false;
+    if(call->phase!=TW_DB_WORKER_WAIT_FAILED&&
+        !call->interrupted(call->interrupt_context)) {
+        orm_async_result_step step;
+        const orm_status_t status=orm_async_result_progress(s->async_result,&step,&error);
+        if(status==ORM_STATUS_OK) {
+            switch(step.kind) {
+            case ORM_ASYNC_RESULT_ROW:
+                return (tw_db_worker_step){.kind=TW_DB_WORKER_AGAIN};
+            case ORM_ASYNC_RESULT_WAIT:
+                return (tw_db_worker_step){.kind=TW_DB_WORKER_WAIT,.waitable=step.waitable};
+            case ORM_ASYNC_RESULT_DONE:
+                complete=true;break;
+            default:abort();
+            }
+        }
+    }
+    /* This is the original admitted native operation, never a second
+       execution. Worker disarms any outstanding wait before this step.
+       Close consumes the operation once and may block on this DB owner. */
+    const size_t cursor_index=s->async_cursor;
+    sql_cursor_slot *cursor=&p->cursors[cursor_index];
+    orm_result_t *native=NULL;
+    const orm_status_t status=orm_async_result_close(s->async_result,
+        complete?&native:NULL,&error);
+    s->async_result=NULL;
+    s->async_operation=0;
+    s->async_cursor=0;
+    cursor->reserved=false;
+    /* An interrupted or failed native operation is not evidence of
+       no effect. Only DONE plus checked drain permits snapshot transfer. */
+    if(status!=ORM_STATUS_OK||!complete||!native) {
+        if(native)orm_result_destroy(native);
+        return terminal(TW_DB_OUTCOME_UNKNOWN);
+    }
+    return tw_db_worker_done(publish_sql_result(p,s,true,cursor_index,native,bytes,capacity));
+}
+
+static tw_db_worker_step execute_sql(sql_impl *p,sql_slot *s,
     orm_transaction_t *tx,const tw_db_worker_call *call,uint8_t *bytes,size_t capacity) {
     const tw_db_request *q=&call->work.request;
     const tw_db_orm_alias *a=&p->config.aliases[s->alias];
     const bool query_rows=q->opcode==TW_DB_QUERY;
     if((!query_rows&&a->read_only)||q->template_index>=a->statement_count||
-        capacity<(query_rows?16u:8u))return result(TW_DB_FAILED_NO_EFFECT);
+        capacity<(query_rows?16u:8u))return terminal(TW_DB_FAILED_NO_EFFECT);
     size_t cursor_index=0;
     if(query_rows) {
-        while(cursor_index<p->config.cursors&&p->cursors[cursor_index].result.native)
-            ++cursor_index;
-        if(cursor_index==p->config.cursors)return result(TW_DB_FAILED_NO_EFFECT);
+        while(cursor_index<p->config.cursors&&(p->cursors[cursor_index].result.native||
+            p->cursors[cursor_index].reserved))++cursor_index;
+        if(cursor_index==p->config.cursors)return terminal(TW_DB_FAILED_NO_EFFECT);
     }
     orm_error_t error;orm_error_init(&error);
     orm_query_t *query=NULL;
     if(orm_raw(s->connection,orm_view(a->statements[q->template_index]),&query,&error)!=ORM_STATUS_OK)
-        return result(TW_DB_FAILED_NO_EFFECT);
+        return terminal(TW_DB_FAILED_NO_EFFECT);
     tw_db_worker_result out=result(TW_DB_FAILED_NO_EFFECT);
     tw_db_reader reader={q->arguments.data,q->arguments.size};
     for(uint32_t i=0;i<q->argument_count;++i) {
@@ -278,40 +362,42 @@ static tw_db_worker_result execute_sql(sql_impl *p,sql_slot *s,
     if(call->interrupted(call->interrupt_context)) {
         out=result(TW_DB_CANCELLED_NO_EFFECT);goto done;
     }
-    /* After entering execution, failure does not prove absence of effects
-       (e.g. native errors after a write). Conservatively quarantine. */
+    /* Only nontransactional MySQL QUERY uses native WAIT. The transaction
+       and SQLite execution contracts remain distinct, not fallback paths. */
+    if(query_rows&&!tx&&p->config.driver==TW_DB_ORM_MYSQL) {
+        const uint64_t now=hrtime();
+        if(now>=call->deadline_ns) {
+            out=result(TW_DB_CANCELLED_NO_EFFECT);goto done;
+        }
+        const uint64_t remaining=call->deadline_ns-now;
+        const uint64_t remaining_ms=remaining/UINT64_C(1000000)+
+            (remaining%UINT64_C(1000000)!=0u);
+        const uint64_t timeout=remaining_ms<p->config.timeout_ms?
+            remaining_ms:p->config.timeout_ms;
+        const orm_async_config_t async={sizeof(async),call->scheduler,1u,timeout};
+        sql_cursor_slot *cursor=&p->cursors[cursor_index];
+        cursor->reserved=true;
+        out=result(TW_DB_OUTCOME_UNKNOWN);
+        if(orm_query_start_async_result(query,&async,&s->async_result,&error)!=ORM_STATUS_OK) {
+            cursor->reserved=false;goto done;
+        }
+        s->async_operation=call->work.operation;
+        s->async_cursor=cursor_index;
+        /* The public async result now owns the retained query execution. */
+        orm_query_release(query);
+        return (tw_db_worker_step){.kind=TW_DB_WORKER_AGAIN};
+    }
+    /* After entering execution, failure does not prove absence of effects. */
     orm_result_t *native=NULL;
     out=result(TW_DB_OUTCOME_UNKNOWN);
-    orm_status_t status=tx?orm_query_execute_in_transaction(query,tx,&native,&error):
+    const orm_status_t status=tx?orm_query_execute_in_transaction(query,tx,&native,&error):
         orm_query_execute(query,&native,&error);
-    if(status==ORM_STATUS_OK) {
-        if(query_rows) {
-            /* Host-granted side-effect-free SELECT; a projection/limit
-               failure after successful execution produces no resource and
-               no mutation. Native execution failures remain conservative. */
-            out=result(TW_DB_FAILED_NO_EFFECT);
-            sql_cursor_slot *c=&p->cursors[cursor_index];
-            size_t written=0;
-            if(tw_db_sql_result_open(&c->result,native,p->limits.rows,
-                p->config.max_columns,p->limits.value_bytes,bytes,capacity,&written)) {
-                c->alias=s->alias;
-                ++p->live_cursors;
-                out=(tw_db_worker_result){TW_DB_SUCCESS,(uintptr_t)(cursor_index+1),written};
-                native=NULL; /* the cursor owns the native snapshot */
-            }
-        } else {
-            uint64_t affected=0;
-            if(orm_result_affected_rows(native,&affected,&error)==ORM_STATUS_OK) {
-                for(unsigned i=0;i<8;++i)bytes[i]=(uint8_t)(affected>>(8u*i));
-                out=(tw_db_worker_result){TW_DB_SUCCESS,0,8};
-            }
-        }
-        if(native)orm_result_destroy(native);
-    }
+    if(status==ORM_STATUS_OK)
+        out=publish_sql_result(p,s,query_rows,cursor_index,native,bytes,capacity);
 done:
     if(orm_query_close(query,&error)!=ORM_STATUS_OK)abort();
     orm_query_release(query);
-    return out;
+    return tw_db_worker_done(out);
 }
 
 /* Reserve the provider's fixed slot before native BEGIN. SQLite's native
@@ -386,65 +472,69 @@ static tw_db_worker_result finish_transaction(sql_impl *p,sql_tx_slot *t,
     return result(TW_DB_SUCCESS);
 }
 
-tw_db_worker_result tw_db_orm_execute(void *context,const tw_db_worker_call *call,
+tw_db_worker_step tw_db_orm_step(void *context,const tw_db_worker_call *call,
     uint8_t *bytes,size_t capacity) {
     tw_db_orm *provider=context;sql_impl *p=provider->impl;
     const void *lane=sync_thread_current_token();
     if(!p->lane)p->lane=lane;
     if(p->lane!=lane)abort();
-    if(call->work.request.opcode==TW_DB_OPEN_SQL)return open_connection(p,call);
+    if(call->work.request.opcode==TW_DB_OPEN_SQL)
+        return tw_db_worker_done(open_connection(p,call));
     uintptr_t owner=call->work.native_owner;
     if(call->work.native_kind==TW_DB_CURSOR) {
-        if(!owner||owner>p->config.cursors)return result(TW_DB_FAILED_NO_EFFECT);
+        if(!owner||owner>p->config.cursors)return terminal(TW_DB_FAILED_NO_EFFECT);
         sql_cursor_slot *c=&p->cursors[owner-1];
         if(!c->result.native||c->alias!=call->work.request.alias_index)
-            return result(TW_DB_FAILED_NO_EFFECT);
+            return terminal(TW_DB_FAILED_NO_EFFECT);
         if(call->work.request.opcode==TW_DB_FETCH) {
-            if(call->interrupted(call->interrupt_context))return result(TW_DB_CANCELLED_NO_EFFECT);
+            if(call->interrupted(call->interrupt_context))return terminal(TW_DB_CANCELLED_NO_EFFECT);
             size_t written=0;
             if(!tw_db_sql_result_fetch(&c->result,call->work.request.rows,
-                p->limits.value_bytes,bytes,capacity,&written))return result(TW_DB_FAILED_NO_EFFECT);
-            return (tw_db_worker_result){TW_DB_SUCCESS,0,written};
+                p->limits.value_bytes,bytes,capacity,&written))return terminal(TW_DB_FAILED_NO_EFFECT);
+            return tw_db_worker_done((tw_db_worker_result){TW_DB_SUCCESS,0,written});
         }
         if(call->work.request.opcode==TW_DB_CLOSE) {
             tw_db_sql_result_close(&c->result);*c=(sql_cursor_slot){0};
             --p->live_cursors;
-            return result(TW_DB_SUCCESS);
+            return terminal(TW_DB_SUCCESS);
         }
-        return result(TW_DB_FAILED_NO_EFFECT);
+        return terminal(TW_DB_FAILED_NO_EFFECT);
     }
     if(call->work.native_kind==TW_DB_TRANSACTION) {
-        if(!owner||owner>p->config.transactions)return result(TW_DB_FAILED_NO_EFFECT);
+        if(!owner||owner>p->config.transactions)return terminal(TW_DB_FAILED_NO_EFFECT);
         sql_tx_slot *t=&p->transactions[owner-1];
-        if(!t->transaction)return result(TW_DB_FAILED_NO_EFFECT);
+        if(!t->transaction)return terminal(TW_DB_FAILED_NO_EFFECT);
         sql_slot *s=&p->slots[t->connection_index];
         if(!s->connection||!s->transaction_active||s->alias!=call->work.request.alias_index)
-            return result(TW_DB_FAILED_NO_EFFECT);
+            return terminal(TW_DB_FAILED_NO_EFFECT);
         if(call->work.request.opcode==TW_DB_COMMIT||
             call->work.request.opcode==TW_DB_ROLLBACK||call->work.request.opcode==TW_DB_CLOSE)
-            return finish_transaction(p,t,call);
-        if(t->state!=SQL_TX_ACTIVE)return result(TW_DB_FAILED_NO_EFFECT);
+            return tw_db_worker_done(finish_transaction(p,t,call));
+        if(t->state!=SQL_TX_ACTIVE)return terminal(TW_DB_FAILED_NO_EFFECT);
         if(call->work.request.opcode==TW_DB_EXECUTE||call->work.request.opcode==TW_DB_QUERY)
             return execute_sql(p,s,t->transaction,call,bytes,capacity);
-        return result(TW_DB_FAILED_NO_EFFECT);
+        return terminal(TW_DB_FAILED_NO_EFFECT);
     }
     if(call->work.native_kind!=TW_DB_SQL||!owner||owner>p->config.connections)
-        return result(TW_DB_FAILED_NO_EFFECT);
+        return terminal(TW_DB_FAILED_NO_EFFECT);
     sql_slot *s=&p->slots[owner-1];
     if(!s->connection||s->alias!=call->work.request.alias_index||s->transaction_active)
-        return result(TW_DB_FAILED_NO_EFFECT);
-    if(call->work.request.opcode==TW_DB_BEGIN)return begin_transaction(p,s,call);
+        return terminal(TW_DB_FAILED_NO_EFFECT);
+    if(call->phase!=TW_DB_WORKER_START)
+        return progress_mysql_query(p,s,call,bytes,capacity);
+    if(s->async_result)abort(); /* manager holds exclusive connection admission */
+    if(call->work.request.opcode==TW_DB_BEGIN)return tw_db_worker_done(begin_transaction(p,s,call));
     if(call->work.request.opcode==TW_DB_EXECUTE||call->work.request.opcode==TW_DB_QUERY)
         return execute_sql(p,s,NULL,call,bytes,capacity);
     if(call->work.request.opcode==TW_DB_CLOSE) {
         orm_error_t error;orm_error_init(&error);
         if(orm_connection_close(s->connection,&error)!=ORM_STATUS_OK)
-            return result(TW_DB_OUTCOME_UNKNOWN);
+            return terminal(TW_DB_OUTCOME_UNKNOWN);
         orm_connection_release(s->connection);*s=(sql_slot){0};
         if(--p->live==0)release_runtime(p);
-        return result(TW_DB_SUCCESS);
+        return terminal(TW_DB_SUCCESS);
     }
-    return result(TW_DB_FAILED_NO_EFFECT);
+    return terminal(TW_DB_FAILED_NO_EFFECT);
 }
 
 tw_db_status tw_db_orm_destroy(tw_db_orm *provider) {

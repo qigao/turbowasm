@@ -225,7 +225,7 @@ int main(void) {
     assert(tw_db_orm_init(&sqlite,&policy,&native_config)==TW_DB_OK);
     tw_db_worker worker={0};tw_db_bridge bridge={0};tw_db_dispatch dispatch={0};
     const tw_db_worker_config wc={4,PAGE_BYTES,16384,UINT64_C(30000000000),
-        tw_db_orm_execute,&sqlite};
+        tw_db_orm_step,&sqlite};
     assert(tw_db_worker_init(&worker,&bridge,&wc,&dispatch)==TW_DB_OK);
     assert(tw_db_bridge_init(&bridge,&policy,&cap,&dispatch)==TW_DB_OK);
     turbowasm_module module={0};turbowasm_linker linker={0};turbowasm_instance instance={0};
