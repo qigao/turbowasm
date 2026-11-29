@@ -1184,3 +1184,38 @@ independent database operations, not a distributed transaction or a
 cache-coherence contract. Actual cross-provider WAIT overlap, live mixed
 shutdown, three-backend MySQL/SQLite/Redis execution and parked guest
 interruption remain next M5 gates. No new CI result claimed here.
+
+## 31. M5b.1 actual cross-backend WAIT and mixed detached shutdown (#445)
+
+M5a #470 merged after exact-head Native CI #971 8/8 and Spec #570
+13/13, ordinary Linux 249/249, real MySQL interpreter/MIR 15.26/15.40 s,
+and mixed SQLite/Redis interpreter/MIR 5.12/5.03 s.
+
+Extend the existing two live Redis CTests, without a new target or job.
+Reuse the one opaque loss relay and the existing fault admission,
+settlement and explicit reopen helpers. While the host-observed Redis
+SET has executed and its real response is withheld, require the same
+guest/bridge/worker to perform actual SQLite QUERY/FETCH, COMMIT and
+another QUERY/FETCH of the committed binary row, with the original
+Redis receipt still RUNNING. Cancel twice, drain UNKNOWN, explicitly
+close/reopen the Redis alias, verify its persisted value and the
+unchanged SQLite commit. Retain the existing rollback and independent
+backend capacity tests. This proves progress during Redis WAIT, not
+preemption of synchronous SQL or native close.
+
+Replace the final detached-shutdown fixture's second Redis handle
+with a SQLite connection, active transaction and retained child cursor
+on an uncommitted row. During the same real Redis WAIT, fetch that
+row through the guest, verify both SQL parent CLOSE requests are BUSY,
+stop/detach the guest, retire the single cancelled UNKNOWN before
+dispatching any resource CLOSE. Exactly one Redis handle and the SQL
+cursor, transaction and connection must retire successfully; enforce
+SQL child-before-parent order without imposing order on independent
+Redis close. Destroy the worker/provider only after DONE, explicitly
+reopen and verify the Redis effects and SQL rollback of row 9. The
+host post-join SQLite persistence oracle still requires only row 7.
+Across both engines the relay requires eight reply-loss and two
+request-loss retirements; MySQL keeps its four original gates.
+No production code, dependency or CI workflow change. Actual CI is
+required. MySQL+SQLite+Redis concurrent integration and parked guest
+execution interruption remain later gates.
