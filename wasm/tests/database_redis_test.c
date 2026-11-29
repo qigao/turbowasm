@@ -1,5 +1,6 @@
 #include "database_redis.h"
 #include "database_guest_test.h"
+#include "database_fault_test.h"
 #include <stdlib.h>
 #ifdef TW_DB_TEST_MIR
 #include "instance_internal.h"
@@ -14,13 +15,15 @@
 static const tw_db_alias grants[]={
     {"cache",TW_DB_REDIS,0,COMMANDS,NULL,0},
     {"readonly",TW_DB_REDIS,0,TW_DB_MASK(TW_DB_GET),NULL,0},
-    {"bad.auth",TW_DB_REDIS,0,COMMANDS,NULL,0}
+    {"bad.auth",TW_DB_REDIS,0,COMMANDS,NULL,0},
+    {"fault",TW_DB_REDIS,0,COMMANDS,NULL,0}
 };
-static const tw_db_policy policy={{256,24,64,4,3,16},grants,3};
+static const tw_db_policy policy={{256,24,64,4,3,16},grants,4};
 static const tw_db_capacity capacity={2,0,0,4,128,32768};
 static const uint8_t cache[]={5,0,0,0,'c','a','c','h','e'};
 static const uint8_t readonly[]={8,0,0,0,'r','e','a','d','o','n','l','y'};
 static const uint8_t bad_auth[]={8,0,0,0,'b','a','d','.','a','u','t','h'};
+static const uint8_t fault_alias[]={5,0,0,0,'f','a','u','l','t'};
 static const uint8_t key_bytes[]={0,'a',':',0xff,'b'};
 static const uint8_t hash_bytes[]={0,'h',':',0xff,'b'};
 static const uint8_t field_bytes[]={0,'f',0xff};
@@ -42,7 +45,7 @@ typedef struct fixture {
     turbowasm_linker linker;
     turbowasm_instance instance;
     wake_signal wake;
-    tw_db_redis_alias aliases[3];
+    tw_db_redis_alias aliases[4];
     tw_db_redis_config config;
     unsigned starts;
 } fixture;
@@ -65,13 +68,17 @@ static void init(fixture *f,const char *instance_name) {
     char *end=NULL;
     unsigned long n=strtoul(port,&end,10);
     assert(end!=port&&!*end&&n>0&&n<=UINT16_MAX);
-    for(size_t i=0;i<3u;++i)
+    for(size_t i=0;i<4u;++i)
         f->aliases[i]=(tw_db_redis_alias){(uint16_t)n,required("TW_REDIS_USER"),
             required("TW_REDIS_PASSWORD")};
     f->aliases[2].password="wrong-ci-password";
+    const char *fault_port=required("TW_REDIS_FAULT_PORT");
+    unsigned long relay=strtoul(fault_port,&end,10);
+    assert(end!=fault_port&&!*end&&relay>0&&relay<=UINT16_MAX&&relay!=n);
+    f->aliases[3].port=(uint16_t)relay;
     static const uint8_t tenant[]="ci:tenant",app[]="wasm:" ENGINE;
     f->config=(tw_db_redis_config){
-        .aliases=f->aliases,.alias_count=3,
+        .aliases=f->aliases,.alias_count=4,
         .tenant={tenant,sizeof tenant-1u},.application={app,sizeof app-1u},
         .instance={(const uint8_t *)instance_name,strlen(instance_name)},
         .connections=2,.host_bytes=16384,.max_key_bytes=256,
@@ -129,6 +136,79 @@ static void command(fixture *f,uint64_t handle,uint32_t cmd,
 
 static void close_ok(fixture *f,uint64_t handle) {
     finish_ok(&f->bridge,&f->worker,&f->wake,&f->instance,handle,TW_DB_CLOSE);
+}
+
+/* Count only the one trusted SET frame expected at the loss gate.
+ * This is an independent byte-count oracle for the documented namespace
+ * and RESP framing, not a second command encoder or parser. */
+static uint32_t expected_set_bytes(const fixture *f) {
+    size_t key_size=6u*4u+8u+f->config.tenant.size+f->config.application.size+
+        f->config.instance.size+sizeof("fault")-1u+key.size;
+    int prefix=snprintf(NULL,0,"*3\r\n$3\r\nSET\r\n$%zu\r\n",key_size);
+    int suffix=snprintf(NULL,0,"$%zu\r\n",binary.size);
+    assert(prefix>0&&suffix>0);
+    size_t total=(size_t)prefix+key_size+2u+(size_t)suffix+binary.size+2u;
+    assert(total<=f->config.max_command_bytes&&total<=UINT32_MAX);
+    return (uint32_t)total;
+}
+
+static void qualify_fault(fixture *f,uint64_t direct,bool committed) {
+    const char *control=required("TW_REDIS_FAULT_CONTROL");
+    uint64_t fault=open_alias(f,fault_alias,sizeof fault_alias);
+    command(f,fault,TW_DB_GET,&key,1,nil_reply,sizeof nil_reply);
+    const tw_db_bytes set_args[]={key,binary};
+    uint8_t bytes[256];size_t n=request(bytes,sizeof bytes,TW_DB_SET,set_args,2);
+    relay_control(control,committed?'A':'B',expected_set_bytes(f));
+    const uint64_t op=submit(&f->instance,TW_DB_REDIS_COMMAND,fault,bytes,n,TW_DB_OK);
+    assert(op);
+    /* Reply gate observes a real server response; request gate observes
+       the entire withheld command and zero bytes forwarded. Native work
+       is outstanding; there is no mock provider or artificial DB barrier. */
+    relay_control(control,'W',0);
+    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    assert(submit(&f->instance,TW_DB_REDIS_COMMAND,fault,bytes,n,TW_DB_BUSY)==0);
+    assert(submit(&f->instance,TW_DB_CLOSE,fault,NULL,0,TW_DB_BUSY)==0);
+    assert(submit(&f->instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_LIMIT)==0);
+
+    /* Same database owner, separate pool and real server response. */
+    command(f,direct,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    turbowasm_value a=i64(op),r[2];
+    call(&f->instance,POLL,&a,1,r,2);
+    assert(r[0].as.i32==TW_DB_OK&&r[1].as.i32==TW_DB_RUNNING);
+    const unsigned before=f->starts;
+    if(committed) {
+        /* Cancel only after real reply loss is proved. Repeated guest
+           cancellation must never replay or publish a second receipt. */
+        single(&f->instance,CANCEL,op,TW_DB_OK);
+        single(&f->instance,CANCEL,op,TW_DB_OK);
+    } else {
+        /* Lose the request, then force actual transport EOF. Although
+           the oracle knows no server effect, the client cannot prove it. */
+        relay_control(control,'D',0);
+    }
+    settle(&f->bridge,&f->worker,&f->wake,&f->instance,op);
+    receipt(&f->instance,op,TW_DB_OUTCOME_UNKNOWN,0);
+    single(&f->instance,DROP,op,TW_DB_OK);
+    assert(f->starts==before&&tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    assert(submit(&f->instance,TW_DB_REDIS_COMMAND,fault,bytes,n,TW_DB_WRONG_STATE)==0);
+    /* Native transport must already be retired before the guest receipt.
+       Relay verifies one frame only and no reconnect before explicit CLOSE. */
+    relay_control(control,'V',0);
+    close_ok(f,fault);
+    assert(submit(&f->instance,TW_DB_CLOSE,fault,NULL,0,TW_DB_INVALID_HANDLE)==0);
+    uint64_t fresh=open_alias(f,fault_alias,sizeof fault_alias);
+    assert(fresh!=fault);
+    /* The actual independent fresh connection observes the effect, not
+       the relay's guess. Neither case may rewrite the UNKNOWN receipt. */
+    command(f,fresh,TW_DB_GET,&key,1,committed?binary_reply:nil_reply,
+        committed?sizeof binary_reply:sizeof nil_reply);
+    if(committed)command(f,fresh,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
+    close_ok(f,fresh);
+    command(f,direct,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    fprintf(stderr,"Redis " ENGINE " lost-SET %s: independent progress, UNKNOWN, native retirement and actual effect verified\n",
+        committed?"reply/cancel":"request/disconnect");
 }
 
 static void destroy(fixture *f) {
@@ -209,6 +289,8 @@ int main(void) {
     other=open_alias(&a,cache,sizeof cache);
     command(&a,other,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
     close_ok(&a,other);
+    qualify_fault(&a,first,true);
+    qualify_fault(&a,first,false);
     command(&a,first,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
     command(&a,first,TW_DB_DEL,&hash,1,one_reply,sizeof one_reply);
     destroy(&a);destroy(&b);
