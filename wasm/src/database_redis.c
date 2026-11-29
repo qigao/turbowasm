@@ -67,7 +67,8 @@ tw_db_status tw_db_redis_init(tw_db_redis *provider,const tw_db_policy *policy,
         !tw_db_budget_take(&budget,config->connections,sizeof(redis_slot))||
         !tw_db_budget_take(&budget,config->max_key_bytes,1u))return TW_DB_LIMIT;
     for(size_t i=0;i<config->alias_count;++i) {
-        const tw_db_redis_alias *a=&config->aliases[i];
+        const tw_db_redis_alias *a=config->aliases[i];
+        if(!a)continue; /* shared native composition validates exact alias ownership */
         const tw_db_alias *grant=&policy->aliases[i];
         if(grant->kind!=TW_DB_REDIS||!grant->name||!grant->name[0]||
             !a->port||!a->username||!a->username[0]||!a->password||!a->password[0]||
@@ -147,7 +148,7 @@ static tw_db_worker_step open_pool(redis_provider *p,const tw_db_worker_call *ca
         abort();
     }
     const size_t alias=call->work.request.alias_index;
-    if(alias>=p->config.alias_count)return terminal(TW_DB_FAILED_NO_EFFECT);
+    if(alias>=p->config.alias_count||!p->config.aliases[alias])abort();
     for(;i<p->config.connections&&p->slots[i].live;++i){}
     if(i==p->config.connections)return terminal(TW_DB_FAILED_NO_EFFECT);
     if(call->interrupted(call->interrupt_context))return terminal(TW_DB_CANCELLED_NO_EFFECT);
@@ -158,7 +159,7 @@ static tw_db_worker_step open_pool(redis_provider *p,const tw_db_worker_call *ca
             return terminal(TW_DB_FAILED_NO_EFFECT);
     }
     redis_pool_config config=REDIS_POOL_CONFIG_INIT;
-    const tw_db_redis_alias *a=&p->config.aliases[alias];
+    const tw_db_redis_alias *a=p->config.aliases[alias];
     config.runtime=&p->runtime;config.host="127.0.0.1";config.port=a->port;
     config.username=a->username;config.password=a->password;
     config.connection_capacity=1u;config.address_capacity=1u;

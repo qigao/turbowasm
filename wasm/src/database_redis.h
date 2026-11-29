@@ -6,14 +6,14 @@
 typedef struct tw_db_redis { void *impl; } tw_db_redis;
 
 /* Host-only endpoint. Initial transport is deliberately IPv4 loopback, DB 0,
- * with explicit ACL credentials. TEDIS 0.1.8 has no TLS option. */
+ * with explicit ACL credentials. TEDIS 0.1.9 has no TLS option. */
 typedef struct tw_db_redis_alias {
     uint16_t port;
     const char *username, *password;
 } tw_db_redis_alias;
 
 typedef struct tw_db_redis_config {
-    const tw_db_redis_alias *aliases;
+    const tw_db_redis_alias *const *aliases; /* shared policy indices; NULL for SQL */
     size_t alias_count;
     /* Host-issued immutable identities; instance must be unique within the
        tenant/application. Reopening a handle retains that instance namespace. */
@@ -25,7 +25,7 @@ typedef struct tw_db_redis_config {
 } tw_db_redis_config;
 
 /* One provider per instance; config/policy and borrowed strings/identities
- * outlive worker join and provider destroy. All aliases are Redis grants.
+ * outlive worker join and provider destroy. Bound aliases are Redis grants.
  * Each admitted handle owns a one-connection TEDIS pool (manager serializes
  * work per handle); independent handles share one bounded NativeIO runtime.
  * host_bytes charges wrapper tables and the shared key scratch. The host also

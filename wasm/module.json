@@ -3,10 +3,13 @@
     "tests"
   ],
   "targets": {
-    "turbowasm_database_redis": {
+    "turbowasm_database_native": {
       "kind": "static",
       "sources": {
         "files": [
+          "src/database_native.c",
+          "src/database_orm.c",
+          "src/database_sql_result.c",
           "src/database_redis.c"
         ]
       },
@@ -18,29 +21,8 @@
           "turbowasm_database_worker",
           "turbowasm_database_core",
           "turbowasm",
-          "turbodb_redis",
-          "saltsbase_core",
-          "cmeta_cflow"
-        ]
-      }
-    },
-    "turbowasm_database_orm": {
-      "kind": "static",
-      "sources": {
-        "files": [
-          "src/database_orm.c",
-          "src/database_sql_result.c"
-        ]
-      },
-      "private": {
-        "includeDirs": [
-          "src"
-        ],
-        "deps": [
-          "turbowasm_database_worker",
-          "turbowasm_database_core",
-          "turbowasm",
           "turbodb_orm",
+          "turbodb_redis",
           "saltsbase_core",
           "cmeta_cflow"
         ]

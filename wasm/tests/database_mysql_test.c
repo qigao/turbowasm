@@ -1,4 +1,5 @@
 #include "database_guest_test.h"
+#include "database_native.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "database_fault_test.h"
@@ -63,7 +64,7 @@ typedef enum commit_gate {
 } commit_gate;
 
 typedef struct fixture {
-    tw_db_orm provider;
+    tw_db_native provider;
     tw_db_worker worker;
     tw_db_bridge bridge;
     turbowasm_module module;
@@ -135,7 +136,7 @@ static tw_db_worker_step execute(void *context,const tw_db_worker_call *call,
     }
     if(op==TW_DB_EXECUTE)++f->native_writes;
     if(op==TW_DB_QUERY&&call->phase==TW_DB_WORKER_START)++f->native_queries;
-    tw_db_worker_step out=tw_db_orm_step(&f->provider,call,bytes,capacity);
+    tw_db_worker_step out=tw_db_native_step(&f->provider,call,bytes,capacity);
     if(op==TW_DB_QUERY&&out.kind==TW_DB_WORKER_DONE) {
         f->last_query_ns=hrtime()-call->started_ns;
         f->last_query_interrupted=call->interrupted(call->interrupt_context);
@@ -478,15 +479,17 @@ int main(void) {
         {.source.mysql=bad},
         {.statements=writes,.statement_count=2,.source.mysql=fault}
     };
-    const tw_db_orm_config config={TW_DB_ORM_MYSQL,driver,native,4,2,2,1,16384,
+    const tw_db_orm_alias *const bindings[]={&native[0],&native[1],&native[2],&native[3]};
+    const tw_db_orm_config config={TW_DB_ORM_MYSQL,driver,bindings,4,2,2,1,16384,
         MYSQL_TIMEOUT_MS,8,4096,4096,65536};
+    const tw_db_native_config composition={.mysql=&config,.host_bytes=1024};
     fixture f={0};
     sync_mutex_init(&f.gate_mutex);sync_cond_init(&f.gate_cond);
     /* An incomplete or downgraded host TLS config is rejected before load. */
     native[0].source.mysql.ca_file=NULL;
-    assert(tw_db_orm_init(&f.provider,&policy,&config)==TW_DB_INVALID_REQUEST&&!f.provider.impl);
+    assert(tw_db_native_init(&f.provider,&policy,&composition)==TW_DB_INVALID_REQUEST&&!f.provider.impl);
     native[0].source.mysql=writer;
-    assert(tw_db_orm_init(&f.provider,&policy,&config)==TW_DB_OK);
+    assert(tw_db_native_init(&f.provider,&policy,&composition)==TW_DB_OK);
     tw_db_dispatch dispatch={0};
     const tw_db_worker_config worker_config={4,128,16384,UINT64_C(30000000000),
         execute,&f};
@@ -569,7 +572,7 @@ int main(void) {
     cflow_waitable wait=tw_db_worker_waitable(&f.worker);cflow_waitable_cancel(&wait);
     assert(tw_db_worker_destroy(&f.worker)==TW_DB_OK);
     assert(tw_db_bridge_destroy(&f.bridge)==TW_DB_OK);
-    assert(tw_db_orm_destroy(&f.provider)==TW_DB_OK);
+    assert(tw_db_native_destroy(&f.provider)==TW_DB_OK);
     sync_cond_destroy(&f.wake.cond);sync_mutex_destroy(&f.wake.mutex);
     sync_cond_destroy(&f.gate_cond);sync_mutex_destroy(&f.gate_mutex);
     return 0;
