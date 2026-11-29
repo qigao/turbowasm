@@ -74,6 +74,10 @@ bool turbowasm_component_public_impl_retain(
 void turbowasm_component_public_impl_release(
     turbowasm_component_public_impl *impl);
 
+/* Borrowed exact retained instance of a synchronous call, owner-thread only. */
+const turbowasm_component_instance_public_impl *turbowasm_component_call_instance_private(
+    const turbowasm_component_call *call);
+
 bool turbowasm_component_instance_public_impl_retain(turbowasm_component_instance_public_impl *impl);
 void turbowasm_component_instance_public_impl_release(turbowasm_component_instance_public_impl *impl);
 

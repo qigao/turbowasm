@@ -10,7 +10,7 @@ typedef struct bridge_impl {
     void *execution_identity;
     uint8_t *scratch;
     size_t request_capacity,result_capacity;
-    bool bound,stopped,detached,inside_resume,notified;
+    bool bound,stopped,detached,inside_resume,notified,component_mode;
     uint64_t waiting;
     turbowasm_host_wait wait;
 } bridge_impl;
@@ -23,4 +23,7 @@ turbowasm_status tw_db_bridge_submit_request(tw_db_bridge *bridge,uint64_t owner
 tw_db_status tw_db_bridge_cancel_request(tw_db_bridge *bridge,uint64_t operation);
 turbowasm_status tw_db_bridge_await_request(tw_db_bridge *bridge,turbowasm_host_call *call,
     uint64_t operation,tw_db_operation_state *out_state,tw_db_status *out_status);
+/* Common wake admission checks completion before either execution frontend records a host wait. */
+tw_db_status tw_db_bridge_wait_ready(bridge_impl *p,const void *execution);
+bool tw_db_bridge_wait_matches(const bridge_impl *p,turbowasm_host_wait actual);
 #endif

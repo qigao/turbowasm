@@ -1,5 +1,10 @@
 #include "database_bridge_internal.h"
 #include "fixtures/database_bridge.h"
+#ifdef TW_DB_TEST_COMPONENT
+#include "database_component.h"
+#include "component_api_internal.h"
+#include "fixtures/database_component.h"
+#endif
 #ifdef TW_DB_TEST_MIR
 #include "instance_internal.h"
 #include "jit/mir_backend.h"
@@ -479,8 +484,109 @@ static void test_live_cleanup_dispatch(void) {
     assert(p->closes==2&&p->cancels==1&&tw_db_bridge_destroy(&f.bridge)==TW_DB_OK);
 }
 
+
+#ifdef TW_DB_TEST_COMPONENT
+static turbowasm_name component_name(const char *name) {
+    return (turbowasm_name){(const uint8_t *)name,(uint32_t)strlen(name)};
+}
+static void component_integer(turbowasm_component_instance *instance,const char *export_name) {
+    turbowasm_component_host_value value={0};
+    size_t count=0;turbowasm_trap trap=TURBOWASM_TRAP_NONE;
+    assert(turbowasm_component_instance_invoke(instance,component_name(export_name),NULL,0,
+        &value,1,&count,&trap)==TURBOWASM_OK);
+    assert(count==1&&trap==TURBOWASM_TRAP_NONE&&value.kind==TURBOWASM_COMPONENT_HOST_U32&&value.as.u32==1u);
+    assert(turbowasm_component_host_value_destroy(&value)==TURBOWASM_OK);
+}
+static void attach_component(turbowasm_component_instance *instance) {
+    turbowasm_component_instance_public_impl *impl=instance->impl;
+    for(uint32_t i=0;i<impl->exec.core_instance_count;++i)
+        if(impl->exec.core_instances[i].impl)attach(&impl->exec.core_instances[i]);
+}
+static tw_db_shutdown_action component_cleanup(tw_db_bridge *bridge,tw_db_shutdown_kind kind) {
+    tw_db_shutdown_action action={0};
+    assert(tw_db_bridge_cleanup_step(bridge,&action)==TW_DB_OK&&action.kind==kind);
+    return action;
+}
+static void test_component_bridge(void) {
+    tw_db_bridge bridge={0};probe p={0};
+    tw_db_dispatch dispatch={&p,dispatch_start,dispatch_cancel};
+    turbowasm_component component={0};
+    turbowasm_component_instance instance={0},peer={0};
+    turbowasm_component_call call={0},foreign={0};
+    turbowasm_component_host_imports imports={0};
+    assert(tw_db_bridge_init(&bridge,&policy,&capacity,&dispatch)==TW_DB_OK);
+    assert(tw_db_component_imports(&bridge,&imports)==TW_DB_OK);
+    assert(tw_db_component_imports(&bridge,&imports)==TW_DB_WRONG_STATE);
+    assert(turbowasm_component_load_borrowed(&component,database_component_bytes,sizeof database_component_bytes)==TURBOWASM_OK);
+    assert(turbowasm_component_instance_create_with_host_imports(&instance,&component,&imports,1)==TURBOWASM_OK);
+    assert(turbowasm_component_instance_create_with_host_imports(&peer,&component,&imports,1)==TURBOWASM_OK);
+    attach_component(&instance);attach_component(&peer);
+    component_integer(&instance,"unbound");
+    assert(p.starts==0);
+    assert(tw_db_component_bind(&bridge,&instance)==TW_DB_OK);
+    assert(tw_db_component_bind(&bridge,&peer)==TW_DB_WRONG_STATE);
+    component_integer(&peer,"unbound");component_integer(&instance,"denied");
+    assert(p.starts==0);
+    assert(turbowasm_component_call_create(&foreign,&peer,component_name("run"),NULL,0)==TURBOWASM_OK);
+    assert(tw_db_component_resume(&bridge,&foreign,NULL)==TURBOWASM_INVALID_ARGUMENT);
+    turbowasm_component_call_destroy(&foreign);
+    turbowasm_component_instance_destroy(&peer);
+    p.defer=true;
+    assert(turbowasm_component_call_create(&call,&instance,component_name("run"),NULL,0)==TURBOWASM_OK);
+    assert(tw_db_component_resume(&bridge,&call,NULL)==TURBOWASM_YIELDED);
+    assert(turbowasm_component_call_yield_reason_get(&call)==TURBOWASM_YIELD_HOST_WAIT);
+    assert(p.starts==1&&p.work.request.opcode==TW_DB_OPEN_SQL);
+    assert(tw_db_component_wake(&bridge,&call)==TW_DB_PENDING);
+    finish(&p,&bridge,TW_DB_SUCCESS,501,NULL,0);
+    assert(tw_db_component_wake(&bridge,&call)==TW_DB_OK);
+    assert(tw_db_component_wake(&bridge,&call)==TW_DB_WRONG_STATE);
+    assert(tw_db_component_resume(&bridge,&call,NULL)==TURBOWASM_YIELDED);
+    assert(p.starts==2&&p.work.request.opcode==TW_DB_CLOSE&&p.work.native_owner==501);
+    assert(tw_db_component_wake(&bridge,&call)==TW_DB_PENDING);
+    finish(&p,&bridge,TW_DB_SUCCESS,0,NULL,0);
+    assert(tw_db_component_wake(&bridge,&call)==TW_DB_OK);
+    assert(tw_db_component_resume(&bridge,&call,NULL)==TURBOWASM_OK);
+    turbowasm_component_host_value value={0};
+    assert(turbowasm_component_call_result_count(&call)==1u);
+    assert(turbowasm_component_call_take_result(&call,&value)==TURBOWASM_OK);
+    assert(value.kind==TURBOWASM_COMPONENT_HOST_U32&&value.as.u32==1u);
+    assert(turbowasm_component_host_value_destroy(&value)==TURBOWASM_OK);
+    assert(tw_db_component_destroy_call(&bridge,&call)==TW_DB_OK);
+    component_cleanup(&bridge,TW_DB_SHUTDOWN_RETIRED);
+    component_cleanup(&bridge,TW_DB_SHUTDOWN_RETIRED);
+    component_cleanup(&bridge,TW_DB_SHUTDOWN_DONE);
+    assert(p.closes==1&&p.cancels==0);
+
+    /* Actual canonical destructor abandons a pending open. The native
+       provider can still complete successfully; owner cleanup closes it. */
+    component_integer(&instance,"abandon");
+    assert(p.starts==3&&p.work.request.opcode==TW_DB_OPEN_SQL);
+    component_cleanup(&bridge,TW_DB_SHUTDOWN_CANCEL);
+    component_cleanup(&bridge,TW_DB_SHUTDOWN_WAIT);
+    finish(&p,&bridge,TW_DB_SUCCESS,502,NULL,0);
+    tw_db_shutdown_action a=component_cleanup(&bridge,TW_DB_SHUTDOWN_DISPATCH);
+    assert(a.work.native_owner==502&&p.closes==2&&p.cancels==1);
+    component_cleanup(&bridge,TW_DB_SHUTDOWN_WAIT);
+    finish(&p,&bridge,TW_DB_SUCCESS,0,NULL,0);
+    component_cleanup(&bridge,TW_DB_SHUTDOWN_RETIRED);
+    component_cleanup(&bridge,TW_DB_SHUTDOWN_DONE);
+    tw_db_bridge_stop(&bridge);
+    assert(tw_db_bridge_detach(&bridge)==TW_DB_BUSY);
+    assert(tw_db_component_detach(&bridge)==TW_DB_BUSY);
+    turbowasm_component_instance_destroy(&instance);
+    turbowasm_component_destroy(&component);
+    assert(tw_db_component_detach(&bridge)==TW_DB_OK);
+    assert(tw_db_bridge_shutdown_step(&bridge,&a)==TW_DB_OK&&a.kind==TW_DB_SHUTDOWN_DONE);
+    assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK);
+    assert(p.starts==4&&p.closes==2&&p.cancels==1);
+}
+#endif
+
 int main(void) {
     test_bridge();
+#ifdef TW_DB_TEST_COMPONENT
+    test_component_bridge();
+#endif
     test_guest_discard();
     test_shutdown_order();
     test_live_cleanup_dispatch();

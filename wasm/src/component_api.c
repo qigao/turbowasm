@@ -2318,6 +2318,12 @@ component_call_public_impl_get(
         : NULL;
 }
 
+const turbowasm_component_instance_public_impl *turbowasm_component_call_instance_private(
+    const turbowasm_component_call *call) {
+    const turbowasm_component_call_public_impl *impl=component_call_public_impl_get(call);
+    return impl!=NULL?impl->instance:NULL;
+}
+
 static turbowasm_status component_call_create(
     turbowasm_component_call *call,
     turbowasm_component_instance *instance,
