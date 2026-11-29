@@ -2606,20 +2606,29 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_
   set(db_guest_flags --target=wasm32-unknown-unknown -std=c11 -ffreestanding -fno-builtin -fno-lto -O2)
   set(db_guest_imports "${CMAKE_CURRENT_BINARY_DIR}/database_imports.wasm.o")
   set(db_guest_object "${CMAKE_CURRENT_BINARY_DIR}/database_c_guest.wasm.o")
+  set(db_guest_codec "${CMAKE_CURRENT_BINARY_DIR}/database_codec.wasm.o")
+  set(db_guest_requests "${CMAKE_CURRENT_BINARY_DIR}/database_requests.wasm.o")
   set(db_guest_module "${CMAKE_CURRENT_BINARY_DIR}/database_c_guest.wasm")
-  add_custom_command(OUTPUT "${db_guest_imports}" "${db_guest_object}" "${db_guest_module}"
+  add_custom_command(OUTPUT "${db_guest_imports}" "${db_guest_object}" "${db_guest_codec}" "${db_guest_requests}" "${db_guest_module}"
     COMMAND "${CMAKE_C_COMPILER}" ${db_guest_flags} ${db_guest_include}
       -mmultivalue -Xclang -target-abi -Xclang experimental-mv
       -c "${PROJECT_SOURCE_DIR}/guest/src/database_imports.c" -o "${db_guest_imports}"
+    COMMAND "${CMAKE_C_COMPILER}" ${db_guest_flags} ${db_guest_include}
+      -c "${PROJECT_SOURCE_DIR}/wasm/src/database_codec.c" -o "${db_guest_codec}"
+    COMMAND "${CMAKE_C_COMPILER}" ${db_guest_flags} ${db_guest_include}
+      -c "${PROJECT_SOURCE_DIR}/guest/src/database_requests.c" -o "${db_guest_requests}"
     COMMAND "${CMAKE_C_COMPILER}" ${db_guest_flags} ${db_guest_include}
       -c "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/database_c_guest.c" -o "${db_guest_object}"
     COMMAND "${CMAKE_C_COMPILER}" --target=wasm32-unknown-unknown -nostdlib -fuse-ld=lld
       -Wl,--no-entry,--export=qualify_database,--export=tw_db_guest_submit,--export=tw_db_guest_await,--export=tw_db_guest_read
       -Wl,--initial-memory=131072,--max-memory=131072,-z,stack-size=32768
-      "${db_guest_imports}" "${db_guest_object}" -o "${db_guest_module}"
+      "${db_guest_imports}" "${db_guest_codec}" "${db_guest_requests}" "${db_guest_object}" -o "${db_guest_module}"
     DEPENDS "${PROJECT_SOURCE_DIR}/guest/src/database_imports.c"
       "${PROJECT_SOURCE_DIR}/guest/include/turbodb/db.h"
       "${PROJECT_SOURCE_DIR}/wasm/include/database_types.h"
+      "${PROJECT_SOURCE_DIR}/wasm/include/database_codec.h"
+      "${PROJECT_SOURCE_DIR}/wasm/src/database_codec.c"
+      "${PROJECT_SOURCE_DIR}/guest/src/database_requests.c"
       "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/database_c_guest.c"
     VERBATIM COMMAND_EXPAND_LISTS)
   add_custom_target(turbowasm_database_c_guest_fixture DEPENDS "${db_guest_module}")

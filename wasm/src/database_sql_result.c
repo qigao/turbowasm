@@ -1,62 +1,43 @@
 #include "database_sql_result.h"
-#include <string.h>
 
 static bool encode_cell(tw_db_writer *w,const orm_result_t *result,uint64_t row,
     uint32_t column,uint32_t max_value_bytes,orm_error_t *error) {
     orm_value_kind_t kind;
     if(orm_result_value_kind(result,row,column,&kind,error)!=ORM_STATUS_OK)return false;
-    tw_db_value v={0};
-    uint8_t numeric[8];
-    uint64_t bits=0;
+    tw_db_parameter v;
     switch(kind) {
     case ORM_VALUE_NULL:
-        v.kind=TW_DB_NULL;
-        break;
+        v.kind=TW_DB_NULL;v.as.bytes=(tw_db_bytes){NULL,0};break;
     case ORM_VALUE_BOOLEAN:{
         uint8_t value;
-        if(orm_result_get_boolean(result,row,column,&value,error)!=ORM_STATUS_OK)return false;
-        numeric[0]=value;
-        v=(tw_db_value){TW_DB_BOOL,{numeric,1}};
-        break;
+        if(orm_result_get_boolean(result,row,column,&value,error)!=ORM_STATUS_OK||value>1)return false;
+        v.kind=TW_DB_BOOL;v.as.boolean=value!=0;break;
     }
-    case ORM_VALUE_INT64:{
-        int64_t value;
-        if(orm_result_get_int64(result,row,column,&value,error)!=ORM_STATUS_OK)return false;
-        memcpy(&bits,&value,sizeof bits);
+    case ORM_VALUE_INT64:
         v.kind=TW_DB_I64;
+        if(orm_result_get_int64(result,row,column,&v.as.i64,error)!=ORM_STATUS_OK)return false;
         break;
-    }
     case ORM_VALUE_UINT64:
-        if(orm_result_get_uint64(result,row,column,&bits,error)!=ORM_STATUS_OK)return false;
         v.kind=TW_DB_U64;
+        if(orm_result_get_uint64(result,row,column,&v.as.u64,error)!=ORM_STATUS_OK)return false;
         break;
-    case ORM_VALUE_DOUBLE:{
-        double value;
-        _Static_assert(sizeof(double)==sizeof(uint64_t),"binary64 required");
-        if(orm_result_get_double(result,row,column,&value,error)!=ORM_STATUS_OK)return false;
-        memcpy(&bits,&value,sizeof bits);
+    case ORM_VALUE_DOUBLE:
         v.kind=TW_DB_F64;
+        if(orm_result_get_double(result,row,column,&v.as.f64,error)!=ORM_STATUS_OK)return false;
         break;
-    }
     case ORM_VALUE_TEXT:{
         orm_string_view_t value={0};
         if(orm_result_get_text(result,row,column,&value,error)!=ORM_STATUS_OK)return false;
-        v=(tw_db_value){TW_DB_TEXT,{(const uint8_t *)value.data,value.len}};
-        break;
+        v.kind=TW_DB_TEXT;v.as.bytes=(tw_db_bytes){(const uint8_t *)value.data,value.len};break;
     }
     case ORM_VALUE_BLOB:{
         orm_blob_t value={0};
         if(orm_result_get_blob(result,row,column,&value,error)!=ORM_STATUS_OK)return false;
-        v=(tw_db_value){TW_DB_BLOB,{value.data,value.size}};
-        break;
+        v.kind=TW_DB_BLOB;v.as.bytes=(tw_db_bytes){value.data,value.size};break;
     }
     default:return false;
     }
-    if(v.kind==TW_DB_I64||v.kind==TW_DB_U64||v.kind==TW_DB_F64) {
-        for(unsigned i=0;i<8;++i)numeric[i]=(uint8_t)(bits>>(8u*i));
-        v.payload=(tw_db_bytes){numeric,8};
-    }
-    return tw_db_write_value(w,max_value_bytes,v);
+    return tw_db_write_parameter(w,max_value_bytes,v);
 }
 
 static bool encode_row(tw_db_writer *writer,const tw_db_sql_result *cursor,
