@@ -761,9 +761,33 @@ known row. Checked close must retire the failed logical connection, make
 its token stale, and allow a fresh connection to the same alias with a
 successful zero-delay query.
 
-Both existing mysql-live CTests (interpreter and MIR) exercise this with the
-released v0.1.5 driver on Linux x64. The independent committed-row oracle
-is unchanged. No additional CI workflow, dependency, or production timeout
+Both existing mysql-live CTests (interpreter and MIR) initially exercised this
+with the released v0.1.5 driver on Linux x64. CI #944 failed both delayed SELECT
+cases during native cleanup; ordinary CTest passed 249/249. The release set
+below replaces the original dependency closure for requalification. The
+independent committed-row oracle and the timeout tests are unchanged. No additional CI workflow, dependency, or production timeout
 policy is introduced. This does not qualify a write whose acknowledgement
 is lost, in-transaction transport failure, server-side query cancellation,
 or a hard end-to-end worker deadline. Those require separate evidence.
+
+### M3b.2 matched TLS shutdown release requalification
+
+SaltsCNet #307 established an independent bounded TLS close-notify wait
+instead of inheriting the application read deadline. The published 0.1.22
+SDK includes that fix; TurboDB 0.1.6 and CHttp 0.1.7 were rebuilt against the
+same release. The prior CI failure is consistent with incomplete native
+drain, but no abort stack was captured: only passing the original live
+MySQL regression on the matched release set can establish downstream
+recovery.
+
+The exact locked releases are SaltsCNet 0.1.22 (producer CI #526,
+46210069245), TurboDB 0.1.6 (CI #16, 46212091159) and CHttp 0.1.7
+(CI #128, 46212921516). The published tag and qualified producer source
+trees agree for each package. All seven production profiles use the
+canonical release asset URLs, manifest sizes and SHA-256 digests from the
+release metadata. The existing restore path verifies downloaded bytes.
+Base 0.1.11, CMeta 0.1.11, SaltsUtils 0.1.10 and vcpkg-cache 0.1.9 remain
+unchanged. No test skip, timeout adjustment, alternate provider, or
+production change is part of this requalification. Acceptance remains open
+until the new native CI and the real interpreter/MIR timeout and persistence
+oracle pass.
