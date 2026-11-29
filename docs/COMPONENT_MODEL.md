@@ -652,8 +652,14 @@ retains the obligation until canonical publication completes; failure drops
 once. Explicit drops consume and report the destructor status. The legacy
 void public instance destroy has no status channel; final destruction drains
 remaining bound imported owners, while internal destruction reports the first
-error. Own arguments, arbitrary nested resource aggregates, endpoints,
-async-typed host imports and WASI02-plus-application public composition
-remain outside this slice. See
+error. Own arguments, arbitrary nested resource aggregates, endpoints and
+async-typed host imports remain outside this slice. The synchronous
+`turbowasm_wasi02_component_instance_create_with_host_imports` constructor
+combines native WASI02 and application descriptors using the same retained
+Component constructor/router. The context remains pinned through all retained
+calls and values. The `wasi:` namespace is reserved in composition mode:
+application claims of WASI functions or resource declarations fail linking,
+never replace a native capability. With no application descriptors the
+ordinary WASI02 constructor is exactly the same implementation. See
 `wasm/tests/component_indirect_lower_test.c` for the actual non-WASI typed
 provider and public registration regression (memory32/memory64).

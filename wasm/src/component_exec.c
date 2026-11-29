@@ -2442,6 +2442,10 @@ void turbowasm_component_exec_adapt_host_import(turbowasm_component_exec_imports
     }
 }
 
+bool turbowasm_component_import_is_wasi(turbowasm_component_name name) {
+    return name.size>=5u&&memcmp(name.bytes,"wasi:",5u)==0;
+}
+
 static const turbowasm_component_exec_imports *
 component_import_router_select(
     const turbowasm_component_exec *exec,
@@ -2468,10 +2472,13 @@ component_import_router_select(
             continue;
 
         /*
-         * Import ownership is nominal and must be unambiguous. Refuse to make
-         * registration order observable when two capability sets claim the
-         * same imported function.
+         * In a composed WASI context the wasi: namespace is reserved for the
+         * native capabilities. A public claim is a link error, not a way to
+         * bypass a disabled native capability or override its owner.
          */
+        if (candidate->public_wasi_reserved && turbowasm_component_import_is_wasi(instance_name))
+            return NULL;
+        /* Import ownership is nominal and unambiguous. */
         if (selected != NULL)
             return NULL;
         selected = candidate;

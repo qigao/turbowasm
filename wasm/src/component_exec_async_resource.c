@@ -27,7 +27,9 @@ static turbowasm_status bind_resource_import(turbowasm_component_exec *exec,
         if (imports->public_host.resource_kind != NULL) {
             uint32_t kind = imports->public_host.resource_kind(imports->public_host.context,instance,name);
             if (kind != 0u) {
-                if (host != NULL) return TURBOWASM_LINK_ERROR;
+                if (host != NULL ||
+                    (imports->public_wasi_reserved && turbowasm_component_import_is_wasi(instance)))
+                    return TURBOWASM_LINK_ERROR;
                 host = &imports->public_host; host_kind = kind;
             }
         }

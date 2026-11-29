@@ -351,68 +351,31 @@ turbowasm_status turbowasm_wasi02_destroy(
     return TURBOWASM_OK;
 }
 
-turbowasm_status turbowasm_wasi02_component_instance_create(
-    turbowasm_component_instance *instance,
-    const turbowasm_component *component,
-    turbowasm_wasi02 *wasi02) {
-    turbowasm_component_public_impl *component_state;
-    turbowasm_component_instance_public_impl *instance_state;
-    turbowasm_wasi02_public_impl *wasi_state;
-    turbowasm_runtime_scope scope;
+turbowasm_status turbowasm_wasi02_component_instance_create_with_host_imports(
+    turbowasm_component_instance *instance,const turbowasm_component *component,
+    turbowasm_wasi02 *wasi02,const turbowasm_component_host_imports *host_imports,size_t host_count) {
+    turbowasm_wasi02_public_impl *wasi=wasi02_impl(wasi02);
+    turbowasm_component_exec_imports imports[5];size_t count=0u;
+    turbowasm_component_instance_public_impl *impl;
     turbowasm_status status;
-
-    if (instance == NULL || component == NULL ||
-        wasi02 == NULL || instance->impl != NULL)
-        return TURBOWASM_INVALID_ARGUMENT;
-
-    component_state =
-        turbowasm_component_public_impl_get(component);
-    wasi_state = wasi02_impl(wasi02);
-    if (component_state == NULL || wasi_state == NULL ||
-        wasi_state->instance_count == UINT32_MAX)
-        return TURBOWASM_INVALID_ARGUMENT;
-
-    scope = turbowasm_runtime_scope_enter(
-        &component_state->binary.config);
-    instance_state =
-        (turbowasm_component_instance_public_impl *)
-            turbowasm_rt_calloc(
-                1u, sizeof(*instance_state));
-    turbowasm_runtime_scope_leave(scope);
-    if (instance_state == NULL)
-        return TURBOWASM_OUT_OF_MEMORY;
-
-    if (!turbowasm_component_public_impl_retain(
-            component_state)) {
-        scope = turbowasm_runtime_scope_enter(
-            &component_state->binary.config);
-        turbowasm_rt_free(instance_state);
-        turbowasm_runtime_scope_leave(scope);
-        return TURBOWASM_INVALID_ARGUMENT;
-    }
-    instance_state->component = component_state;
-
-    status = turbowasm_wasi02_exec_init(
-        &instance_state->exec,
-        &component_state->binary,
-        &wasi_state->capabilities);
-    if (status != TURBOWASM_OK) {
-        turbowasm_component_public_impl_release(
-            component_state);
-        scope = turbowasm_runtime_scope_enter(
-            &component_state->binary.config);
-        turbowasm_rt_free(instance_state);
-        turbowasm_runtime_scope_leave(scope);
-        return status;
-    }
-
-    ++wasi_state->instance_count;
-    instance_state->owner_context = wasi_state;
-    instance_state->owner_release =
-        wasi02_instance_release;
-    instance_state->ref_count = 1u;
-    instance->impl = instance_state;
+    if(wasi==NULL||wasi->instance_count==UINT32_MAX)return TURBOWASM_INVALID_ARGUMENT;
+    status=turbowasm_wasi02_exec_import_sets(&wasi->capabilities,imports,5u,&count);
+    if(status!=TURBOWASM_OK)return status;
+    /* Pin before any allocator or link callback; identical owner retention
+       contract to the async WASI02 constructor. */
+    ++wasi->instance_count;
+    status=turbowasm_component_instance_create_with_import_sets_private(instance,component,
+        imports,count,host_imports,host_count);
+    if(status!=TURBOWASM_OK){--wasi->instance_count;return status;}
+    impl=turbowasm_component_instance_public_impl_get(instance);
+    impl->owner_context=wasi;impl->owner_release=wasi02_instance_release;
     return TURBOWASM_OK;
+}
+
+turbowasm_status turbowasm_wasi02_component_instance_create(
+    turbowasm_component_instance *instance,const turbowasm_component *component,
+    turbowasm_wasi02 *wasi02) {
+    return turbowasm_wasi02_component_instance_create_with_host_imports(instance,component,wasi02,NULL,0u);
 }
 
 turbowasm_status turbowasm_wasi02_set_transport_observer(turbowasm_wasi02 *wasi,
