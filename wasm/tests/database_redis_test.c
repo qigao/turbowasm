@@ -36,6 +36,13 @@ static const tw_db_alias grants[]={
 static const tw_db_policy policy={{256,24,64,4,3,16},grants,6};
 static const tw_db_capacity capacity={2,1,1,4,128,32768};
 static const tw_db_capacity triple_capacity={4,1,3,4,128,32768};
+static const tw_db_alias restricted_grants[]={
+    {"cache",TW_DB_REDIS,0,TW_DB_MASK(TW_DB_GET)|TW_DB_MASK(TW_DB_SET)|
+        TW_DB_MASK(TW_DB_DEL)|TW_DB_MASK(TW_DB_HGET),NULL,0}
+};
+static const tw_db_policy restricted_policy={{256,24,64,4,3,16},restricted_grants,1};
+static const tw_db_capacity restricted_capacity={1,0,0,2,128,16384};
+typedef enum fixture_profile { MIXED, TRIPLE, RESTRICTED } fixture_profile;
 static const uint8_t cache[]={5,0,0,0,'c','a','c','h','e'};
 static const uint8_t readonly[]={8,0,0,0,'r','e','a','d','o','n','l','y'};
 static const uint8_t bad_auth[]={8,0,0,0,'b','a','d','.','a','u','t','h'};
@@ -93,6 +100,7 @@ typedef struct fixture {
     tw_db_native_config composition;
     unsigned starts;
     unsigned cancel_notifications;
+    uint64_t last_dispatch;
     tw_db_dispatch worker_dispatch;
     uint64_t last_deadline,last_finished;
     bool last_interrupted,last_mysql_interrupted;
@@ -124,6 +132,7 @@ static tw_db_worker_step step(void *context,const tw_db_worker_call *call,
    wrapper is test-only: delegate the same work and cancellation unchanged. */
 static void dispatch_start(void *context,tw_db_bridge *bridge,const tw_db_work *work) {
     fixture *f=context;
+    f->last_dispatch=work->operation;
     f->worker_dispatch.start(f->worker_dispatch.context,bridge,work);
 }
 
@@ -134,86 +143,96 @@ static void dispatch_cancel(void *context,tw_db_bridge *bridge,uint64_t operatio
 }
 
 static void init(fixture *f,const char *instance_name,const char *driver,const char *filename,
-    bool triple) {
+    fixture_profile profile) {
+    const bool restricted=profile==RESTRICTED;
+    const tw_db_policy *granted=restricted?&restricted_policy:&policy;
+    const tw_db_capacity *limits=restricted?&restricted_capacity:
+        profile==TRIPLE?&triple_capacity:&capacity;
     const char *port=required("TW_REDIS_PORT");
     char *end=NULL;
     unsigned long n=strtoul(port,&end,10);
     assert(end!=port&&!*end&&n>0&&n<=UINT16_MAX);
-    for(size_t i=0;i<4u;++i)
+    const size_t redis_aliases=restricted?1u:4u;
+    for(size_t i=0;i<redis_aliases;++i) {
         f->aliases[i]=(tw_db_redis_alias){(uint16_t)n,required("TW_REDIS_USER"),
             required("TW_REDIS_PASSWORD")};
-    f->aliases[2].password="wrong-ci-password";
-    const char *fault_port=required("TW_REDIS_FAULT_PORT");
-    unsigned long relay=strtoul(fault_port,&end,10);
-    assert(end!=fault_port&&!*end&&relay>0&&relay<=UINT16_MAX&&relay!=n);
-    f->aliases[3].port=(uint16_t)relay;
-    for(size_t i=0;i<4u;++i)f->redis_bindings[i]=&f->aliases[i];
+        f->redis_bindings[i]=&f->aliases[i];
+    }
+    if(!restricted) {
+        f->aliases[2].password="wrong-ci-password";
+        const char *fault_port=required("TW_REDIS_FAULT_PORT");
+        unsigned long relay=strtoul(fault_port,&end,10);
+        assert(end!=fault_port&&!*end&&relay>0&&relay<=UINT16_MAX&&relay!=n);
+        f->aliases[3].port=(uint16_t)relay;
+    }
     static const uint8_t tenant[]="ci:tenant",app[]="wasm:" ENGINE;
     f->config=(tw_db_redis_config){
-        .aliases=f->redis_bindings,.alias_count=6,
+        .aliases=f->redis_bindings,.alias_count=granted->alias_count,
         .tenant={tenant,sizeof tenant-1u},.application={app,sizeof app-1u},
         .instance={(const uint8_t *)instance_name,strlen(instance_name)},
-        .connections=2,.host_bytes=16384,.max_key_bytes=256,
+        .connections=restricted?1u:2u,.host_bytes=16384,.max_key_bytes=256,
         .max_command_bytes=1024,.max_reply_bytes=512,.max_buffer_bytes=1024,
         .receive_chunk_bytes=128,.drain_timeout_ns=UINT64_C(3000000000)};
-    static const char *const sql_statements[]={
-        "INSERT INTO items(id,payload) VALUES(?1,?2)",
-        "SELECT payload FROM items WHERE id=?1"
-    };
-    f->sql_alias=(tw_db_orm_alias){.statements=sql_statements,.statement_count=2,
-        .source.filename=filename};
-    f->sql_bindings[4]=&f->sql_alias;
-    f->sql_config=(tw_db_orm_config){TW_DB_ORM_SQLITE,driver,f->sql_bindings,6,1,1,1,
-        16384,1000,8,4096,4096,65536};
-    /* Reuse the actual MySQL fixture's persisted row and restricted TLS
-       reader. No additional server privilege or mutable SQL text. The
-       backend is configured for every instance, but loaded only on OPEN. */
-    int path_length=snprintf(f->mysql_driver,sizeof f->mysql_driver,
-        "%s/lib/turbodb/drivers/turbodb_driver_mysql.so",required("TURBODB_ROOT"));
-    assert(path_length>0&&(size_t)path_length<sizeof f->mysql_driver);
-    const char *mysql_port=required("TW_MYSQL_PORT");
-    unsigned long mp=strtoul(mysql_port,&end,10);
-    assert(end!=mysql_port&&!*end&&mp>0&&mp<=UINT16_MAX);
-    const tw_db_mysql_settings reader={required("TW_MYSQL_HOST"),
-        required("TW_MYSQL_READ_USER"),required("TW_MYSQL_READ_PASSWORD"),
-        required("TW_MYSQL_DATABASE"),required("TW_MYSQL_CA_FILE"),
-        required("TW_MYSQL_SERVER_NAME"),(uint16_t)mp};
-    static const char *const mysql_statements[]={
-        "SELECT payload FROM items_" ENGINE " WHERE id=?1",
-        "SELECT payload FROM items_" ENGINE " AS items_" ENGINE "_m5b_wait "
-            "WHERE id=?1 AND SLEEP(?2)=0",
-        "SELECT payload FROM items_" ENGINE " WHERE id=?1 AND EXISTS ("
-            "SELECT 1 FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() "
-            "AND STATE='User sleep' AND INFO LIKE '%items_" ENGINE "_m5b_wait%')"
-    };
-    f->mysql=(tw_db_orm_alias){.read_only=true,.statements=mysql_statements,
-        .statement_count=3,.source.mysql=reader};
-    f->mysql_bindings[5]=&f->mysql;
-    f->mysql_config=(tw_db_orm_config){TW_DB_ORM_MYSQL,f->mysql_driver,f->mysql_bindings,
-        6,2,2,0,16384,4000,8,4096,4096,65536};
-    f->composition=(tw_db_native_config){.sqlite=&f->sql_config,.mysql=&f->mysql_config,
-        .redis=&f->config,.host_bytes=1024};
-    /* Missing and multiply bound aliases are configuration errors, never
-       alternate native routes. No backend work has started here. */
-    f->sql_bindings[4]=NULL;
-    assert(tw_db_native_init(&f->provider,&policy,&f->composition)==TW_DB_INVALID_REQUEST&&!f->provider.impl);
-    f->sql_bindings[4]=&f->sql_alias;
-    f->sql_bindings[0]=&f->sql_alias;
-    assert(tw_db_native_init(&f->provider,&policy,&f->composition)==TW_DB_INVALID_REQUEST&&!f->provider.impl);
-    f->sql_bindings[0]=NULL;
+    f->composition=(tw_db_native_config){.redis=&f->config,.host_bytes=1024};
+    if(!restricted) {
+        static const char *const sql_statements[]={
+            "INSERT INTO items(id,payload) VALUES(?1,?2)",
+            "SELECT payload FROM items WHERE id=?1"
+        };
+        f->sql_alias=(tw_db_orm_alias){.statements=sql_statements,.statement_count=2,
+            .source.filename=filename};
+        f->sql_bindings[4]=&f->sql_alias;
+        f->sql_config=(tw_db_orm_config){TW_DB_ORM_SQLITE,driver,f->sql_bindings,6,1,1,1,
+            16384,1000,8,4096,4096,65536};
+        /* Reuse the actual MySQL fixture's persisted row and restricted TLS
+           reader. No additional server privilege or mutable SQL text. The
+           backend is configured for every instance, but loaded only on OPEN. */
+        int path_length=snprintf(f->mysql_driver,sizeof f->mysql_driver,
+            "%s/lib/turbodb/drivers/turbodb_driver_mysql.so",required("TURBODB_ROOT"));
+        assert(path_length>0&&(size_t)path_length<sizeof f->mysql_driver);
+        const char *mysql_port=required("TW_MYSQL_PORT");
+        unsigned long mp=strtoul(mysql_port,&end,10);
+        assert(end!=mysql_port&&!*end&&mp>0&&mp<=UINT16_MAX);
+        const tw_db_mysql_settings reader={required("TW_MYSQL_HOST"),
+            required("TW_MYSQL_READ_USER"),required("TW_MYSQL_READ_PASSWORD"),
+            required("TW_MYSQL_DATABASE"),required("TW_MYSQL_CA_FILE"),
+            required("TW_MYSQL_SERVER_NAME"),(uint16_t)mp};
+        static const char *const mysql_statements[]={
+            "SELECT payload FROM items_" ENGINE " WHERE id=?1",
+            "SELECT payload FROM items_" ENGINE " AS items_" ENGINE "_m5b_wait "
+                "WHERE id=?1 AND SLEEP(?2)=0",
+            "SELECT payload FROM items_" ENGINE " WHERE id=?1 AND EXISTS ("
+                "SELECT 1 FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() "
+                "AND STATE='User sleep' AND INFO LIKE '%items_" ENGINE "_m5b_wait%')"
+        };
+        f->mysql=(tw_db_orm_alias){.read_only=true,.statements=mysql_statements,
+            .statement_count=3,.source.mysql=reader};
+        f->mysql_bindings[5]=&f->mysql;
+        f->mysql_config=(tw_db_orm_config){TW_DB_ORM_MYSQL,f->mysql_driver,f->mysql_bindings,
+            6,2,2,0,16384,4000,8,4096,4096,65536};
+        f->composition=(tw_db_native_config){.sqlite=&f->sql_config,.mysql=&f->mysql_config,
+            .redis=&f->config,.host_bytes=1024};
+        /* Missing and multiply bound aliases are configuration errors, never
+           alternate native routes. No backend work has started here. */
+        f->sql_bindings[4]=NULL;
+        assert(tw_db_native_init(&f->provider,granted,&f->composition)==TW_DB_INVALID_REQUEST&&!f->provider.impl);
+        f->sql_bindings[4]=&f->sql_alias;
+        f->sql_bindings[0]=&f->sql_alias;
+        assert(tw_db_native_init(&f->provider,granted,&f->composition)==TW_DB_INVALID_REQUEST&&!f->provider.impl);
+        f->sql_bindings[0]=NULL;
+    }
     tw_db_redis_config invalid=f->config;
     invalid.max_key_bytes=1;
     tw_db_native_config invalid_composition=f->composition;invalid_composition.redis=&invalid;
-    assert(tw_db_native_init(&f->provider,&policy,&invalid_composition)==TW_DB_LIMIT&&!f->provider.impl);
-    assert(tw_db_native_init(&f->provider,&policy,&f->composition)==TW_DB_OK);
+    assert(tw_db_native_init(&f->provider,granted,&invalid_composition)==TW_DB_LIMIT&&!f->provider.impl);
+    assert(tw_db_native_init(&f->provider,granted,&f->composition)==TW_DB_OK);
     /* Keep the five-second expiry fixture; the triple composition allows
        bounded drain of two independent transports. */
-    const tw_db_worker_config wc={4,128,16384,
-        triple?UINT64_C(12000000000):UINT64_C(5000000000),step,f};
+    const tw_db_worker_config wc={limits->operations,128,16384,
+        profile==TRIPLE?UINT64_C(12000000000):UINT64_C(5000000000),step,f};
     assert(tw_db_worker_init(&f->worker,&f->bridge,&wc,&f->worker_dispatch)==TW_DB_OK);
     const tw_db_dispatch dispatch={f,dispatch_start,dispatch_cancel};
-    assert(tw_db_bridge_init(&f->bridge,&policy,
-        triple?&triple_capacity:&capacity,&dispatch)==TW_DB_OK);
+    assert(tw_db_bridge_init(&f->bridge,granted,limits,&dispatch)==TW_DB_OK);
     assert(turbowasm_module_load_borrowed(&f->module,database_bridge_bytes,
         sizeof database_bridge_bytes)==TURBOWASM_OK);
     assert(turbowasm_linker_init(&f->linker)==TURBOWASM_OK);
@@ -258,6 +277,34 @@ static void command(fixture *f,uint64_t handle,uint32_t cmd,
 
 static void close_ok(fixture *f,uint64_t handle) {
     finish_ok(&f->bridge,&f->worker,&f->wake,&f->instance,handle,TW_DB_CLOSE);
+}
+
+/* One native cleanup dispatch for a terminal but untaken resource. Use
+   the real bridge and worker; inject only a stale host completion identity
+   before delivery, never a fabricated successful native close. */
+static void discard_resource(fixture *f,uint64_t operation) {
+    const unsigned before=f->starts,cancels=f->cancel_notifications;
+    /* The manager allocates resource token immediately after its creating
+       operation token; a guessed HELD token must not be guest-addressable. */
+    assert(submit(&f->instance,TW_DB_CLOSE,operation+1u,NULL,0,TW_DB_INVALID_HANDLE)==0);
+    single(&f->instance,DROP,operation,TW_DB_PENDING);
+    const uint64_t cleanup=f->last_dispatch;
+    assert(cleanup&&cleanup!=operation);
+    assert(tw_db_bridge_complete(&f->bridge,operation,TW_DB_SUCCESS,1,NULL,0)==TW_DB_INVALID_HANDLE);
+    single(&f->instance,DROP,operation,TW_DB_PENDING);
+    single(&f->instance,CANCEL,operation,TW_DB_WRONG_STATE);
+    turbowasm_value a=i64(operation),r[2];
+    call(&f->instance,TAKE,&a,1,r,2);
+    assert(r[0].as.i32==TW_DB_PENDING&&!r[1].as.i64);
+    settle(&f->bridge,&f->worker,&f->wake,&f->instance,operation);
+    receipt(&f->instance,operation,TW_DB_SUCCESS,0);
+    assert(f->starts==before+1u&&f->cancel_notifications==cancels);
+    assert(tw_db_bridge_complete(&f->bridge,cleanup,TW_DB_SUCCESS,0,NULL,0)==TW_DB_WRONG_STATE);
+    call(&f->instance,TAKE,&a,1,r,2);
+    assert(r[0].as.i32==TW_DB_WRONG_STATE&&!r[1].as.i64);
+    single(&f->instance,DROP,operation,TW_DB_OK);
+    assert(tw_db_bridge_complete(&f->bridge,cleanup,TW_DB_SUCCESS,0,NULL,0)==TW_DB_INVALID_HANDLE);
+    assert(submit(&f->instance,TW_DB_CLOSE,operation+1u,NULL,0,TW_DB_INVALID_HANDLE)==0);
 }
 
 /* Count only the one trusted SET frame expected at the loss gate.
@@ -602,6 +649,46 @@ static pending_fault begin_mixed_shutdown(fixture *f) {
     return pending;
 }
 
+static void qualify_instance_policy(fixture *full,fixture *limited,uint64_t handle) {
+    /* Both guests intentionally have the same first live Handle number.
+       It resolves only in the authorized caller's own manager. */
+    const unsigned before=limited->starts,cancels=limited->cancel_notifications;
+    assert(submit(&limited->instance,TW_DB_OPEN_SQL,0,local_alias,sizeof local_alias,TW_DB_DENIED)==0);
+    assert(submit(&limited->instance,TW_DB_OPEN_SQL,0,mysql_alias,sizeof mysql_alias,TW_DB_DENIED)==0);
+    assert(submit(&limited->instance,TW_DB_OPEN_REDIS,0,fault_alias,sizeof fault_alias,TW_DB_DENIED)==0);
+    assert(submit(&limited->instance,TW_DB_OPEN_REDIS,0,readonly,sizeof readonly,TW_DB_DENIED)==0);
+    uint8_t bytes[256];const tw_db_bytes hset[]={hash,field,binary};
+    size_t n=request(bytes,sizeof bytes,TW_DB_HSET,hset,3);
+    assert(submit(&limited->instance,TW_DB_REDIS_COMMAND,handle,bytes,n,TW_DB_DENIED)==0);
+    n=request(bytes,sizeof bytes,TW_DB_EXISTS,&key,1);
+    assert(submit(&limited->instance,TW_DB_REDIS_COMMAND,handle,bytes,n,TW_DB_DENIED)==0);
+    assert(submit(&limited->instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_LIMIT)==0);
+    assert(limited->starts==before&&limited->cancel_notifications==cancels);
+    /* A and B have the same alias, handle and logical key, but only A
+       contains the original value. A write using that number in B
+       resolves B's own resource, never the foreign resource. */
+    const tw_db_bytes args[]={key,empty};
+    command(limited,handle,TW_DB_SET,args,2,ok_reply,sizeof ok_reply);
+    command(limited,handle,TW_DB_GET,&key,1,empty_reply,sizeof empty_reply);
+    command(full,handle,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+
+    /* B owns two completed-but-retained receipts. A remains independently
+       runnable when B's operation table is full. */
+    n=request(bytes,sizeof bytes,TW_DB_GET,&key,1);
+    uint64_t one=issue(limited,TW_DB_REDIS_COMMAND,handle,bytes,n);
+    uint64_t two=issue(limited,TW_DB_REDIS_COMMAND,handle,bytes,n);
+    assert(one!=two);
+    assert(submit(&limited->instance,TW_DB_REDIS_COMMAND,handle,bytes,n,TW_DB_LIMIT)==0);
+    command(full,handle,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    check_bytes(&limited->instance,one,empty_reply,sizeof empty_reply);
+    single(&limited->instance,DROP,one,TW_DB_OK);
+    command(limited,handle,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
+    check_bytes(&limited->instance,two,empty_reply,sizeof empty_reply);
+    single(&limited->instance,DROP,two,TW_DB_OK);
+    command(limited,handle,TW_DB_GET,&key,1,nil_reply,sizeof nil_reply);
+    fprintf(stderr,"Isolation " ENGINE ": equal local handles, distinct grants/namespaces, independent receipt capacity verified\n");
+}
+
 static void qualify_mixed(fixture *f,uint64_t redis) {
     uint64_t db=mixed_open(f);
     assert(db!=redis);
@@ -631,6 +718,12 @@ static void qualify_mixed(fixture *f,uint64_t redis) {
     mixed_query(f,db,7,true);
     fault_still_running(f,&pending);
     redis=finish_fault(f,pending,FAULT_CANCEL);
+    /* A successful QUERY that is never taken still owns a real snapshot
+       and pins the parent. DROP must retire that cursor, not just its bytes. */
+    uint64_t held=issue(f,TW_DB_QUERY,db,sql_get,sizeof sql_get);
+    check_bytes(&f->instance,held,sql_metadata,sizeof sql_metadata);
+    assert(submit(&f->instance,TW_DB_CLOSE,db,NULL,0,TW_DB_BUSY)==0);
+    discard_resource(f,held);
     mixed_query(f,db,7,true);
     fprintf(stderr,"Mixed " ENGINE ": SQLite COMMIT and QUERY/FETCH completed during real Redis WAIT; commit preserved after cancellation\n");
 
@@ -742,21 +835,30 @@ int main(void) {
     assert(path_length>0&&(size_t)path_length<sizeof filename);
     mixed_storage(driver,filename,true);
     fixture a={0},b={0};
-    init(&a,"instance-a",driver,filename,false);init(&b,"instance-b",driver,filename,false);
+    init(&a,"instance-a",driver,filename,MIXED);
+    init(&b,"instance-b",driver,filename,RESTRICTED);
+    uint64_t first=open_alias(&a,cache,sizeof cache);
+    uint64_t isolated=open_alias(&b,cache,sizeof cache);
+    assert(first==isolated); /* same number, different managers/namespace */
     uint64_t op=issue(&a,TW_DB_OPEN_REDIS,0,bad_auth,sizeof bad_auth);
     receipt(&a.instance,op,TW_DB_FAILED_NO_EFFECT,0);
     single(&a.instance,DROP,op,TW_DB_OK);
 
-    uint64_t first=open_alias(&a,cache,sizeof cache);
+    /* The second connection is HELD, not published, and counts against
+       the same connection quota until checked native cleanup. */
+    op=issue(&a,TW_DB_OPEN_REDIS,0,cache,sizeof cache);
+    receipt(&a.instance,op,TW_DB_SUCCESS,0);
+    assert(submit(&a.instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_LIMIT)==0);
+    discard_resource(&a,op);
     uint64_t other=open_alias(&a,cache,sizeof cache);
     assert(first!=other);
     assert(submit(&a.instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_LIMIT)==0);
-    uint64_t isolated=open_alias(&b,cache,sizeof cache);
     command(&a,first,TW_DB_GET,&key,1,nil_reply,sizeof nil_reply);
     const tw_db_bytes set_args[]={key,binary};
     command(&a,first,TW_DB_SET,set_args,2,ok_reply,sizeof ok_reply);
     command(&a,other,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
     command(&b,isolated,TW_DB_GET,&key,1,nil_reply,sizeof nil_reply);
+    qualify_instance_policy(&a,&b,first);
     command(&a,other,TW_DB_EXISTS,&key,1,one_reply,sizeof one_reply);
     const tw_db_bytes empty_args[]={key,empty};
     command(&a,first,TW_DB_SET,empty_args,2,ok_reply,sizeof ok_reply);
@@ -805,7 +907,7 @@ int main(void) {
        drained, the host explicitly reopens its persistent namespace.
        This is not a replay or a second simultaneous owner of that identity. */
     fixture reopened={0};
-    init(&reopened,"instance-a",driver,filename,false);
+    init(&reopened,"instance-a",driver,filename,MIXED);
     uint64_t fresh=open_alias(&reopened,fault_alias,sizeof fault_alias);
     command(&reopened,fresh,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
     command(&reopened,fresh,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
@@ -816,7 +918,7 @@ int main(void) {
     qualify_mixed(&reopened,fresh);
     destroy(&reopened,NULL,NULL,0);destroy(&b,NULL,NULL,0);
     fixture triple={0};
-    init(&triple,"instance-triple",driver,filename,true);
+    init(&triple,"instance-triple",driver,filename,TRIPLE);
     qualify_triple(&triple);
     destroy(&triple,NULL,NULL,0);
     mixed_storage(driver,filename,false);
