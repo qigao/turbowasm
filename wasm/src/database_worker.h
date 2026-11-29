@@ -19,9 +19,10 @@ typedef struct tw_db_worker_result {
     size_t size;
 } tw_db_worker_result;
 
-/* Executes on one dedicated CFlow serial lane. The provider's native resource
- * identities are created, used and drained on that same lane. The callback
- * borrows call and result storage until return, and must not enter the bridge,
+/* Executes on one dedicated database owner thread, outside CFlow Scheduler
+ * and Executor callbacks. The native resource identities are created, used
+ * and drained on that same owner. The callback borrows call and result
+ * storage until return, and must not enter the bridge,
  * retain guest pointers, or write beyond capacity. It owns the effect/rollback
  * evidence: interruption alone never establishes CANCELLED_NO_EFFECT. */
 typedef tw_db_worker_result (*tw_db_worker_execute_fn)(void *context,
@@ -39,8 +40,10 @@ typedef struct tw_db_worker_config {
  * The bridge handle's address and provider context must remain stable until
  * all work and native resources drain. Use at least the bridge's operation
  * capacity and at most its result-byte limit. host_bytes bounds the worker's
- * own logical storage; CFlow queue/mailbox allocations have fixed capacities.
- * The two storage budgets must be accounted for separately by the host. */
+ * own logical storage. The single native owner thread, condition/mutex,
+ * shared Owner Executor, delayed Scheduler and completion mailbox have
+ * separately bounded platform/CFlow storage. No additional worker or
+ * ready queue. The host accounts for those resources separately. */
 tw_db_status tw_db_worker_init(tw_db_worker *worker,tw_db_bridge *bridge,
     const tw_db_worker_config *config,tw_db_dispatch *out_dispatch);
 
@@ -58,7 +61,8 @@ tw_db_status tw_db_worker_progress(tw_db_worker *worker);
 
 /* After bridge shutdown reaches DONE and the waitable is disarmed, destroy
  * on the owner. BUSY preserves active worker storage. Successful destroy
- * joins the serial executor before freeing any mailbox/callback state.
+ * joins the database owner (which destroys its borrowed Scheduler and
+ * Executor on that thread) before freeing any mailbox/callback state.
  * The control-plane join is not a guest import. */
 tw_db_status tw_db_worker_destroy(tw_db_worker *worker);
 #endif

@@ -896,3 +896,30 @@ restore verifies the actual downloaded bytes. Base 0.1.11, cache 0.1.9
 and CNet 0.1.22 remain unchanged. This cutover requalifies existing
 Wasm execution and MySQL regressions without changing production SQL
 execution yet. Android cross-build does not establish device behavior.
+
+## 22. M3c.5b database owner execution cutover (#443)
+
+Replace the worker's internally threaded serial Executor with exactly one
+explicit database owner thread, the CFlow Owner Executor and the released
+delayed owner Scheduler. Both CFlow handles are initialized and destroyed
+on that thread. The Wasm owner submits a bounded descriptor to the same
+Executor FIFO and sets the cancellation flag; a latched condition wake
+prevents lost notifications before sleep. The database owner drives one
+Scheduler quantum, observes its monotonic next deadline, and sleeps
+without a periodic polling thread. A ready descriptor selects exactly
+one existing worker slot; native execution and potentially blocking
+cleanup run on the same database owner, outside Scheduler callbacks.
+There is no second ready queue or migrated native resource. Completion
+uses the existing bounded mailbox and is published only after native
+work and the dispatch callback have returned. The Wasm owner alone
+consumes receipts and resumes execution. Shutdown joins the database
+owner after all accepted receipts have drained.
+
+This intermediate cutover deliberately preserves the existing synchronous
+provider execution contract and all guest wire/receipt semantics. The
+existing worker, SQLite and real MySQL interpreter/MIR regressions
+qualify unchanged behavior; no added test executable or job. The next
+slice replaces the provider's selected nontransactional MySQL QUERY
+execution with bounded start/progress/WAIT/close, retaining one canonical
+SQL binding and snapshot projection path. The existence of the production
+Scheduler here is not yet evidence of overlapping native guest queries.

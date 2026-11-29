@@ -2,6 +2,8 @@
 #include "database_policy.h"
 #include "runtime_alloc.h"
 #include <cflow/executor.h>
+#include <cflow/scheduler.h>
+#include <errno.h>
 #include <core/clock.h>
 #include <threads/threads.h>
 #include <stdatomic.h>
@@ -21,7 +23,13 @@ struct worker_impl {
     tw_db_bridge *bridge;
     tw_db_worker_config config;
     cflow_executor executor;
+    cflow_scheduler scheduler;
     cflow_mailbox completions;
+    sync_thread_t thread;
+    sync_mutex_t gate;
+    sync_cond_t changed;
+    bool started, initialized, notified, stopping; /* under gate */
+    worker_slot *ready; /* database owner only: one selected FIFO record */
     worker_slot *slots;
     uint8_t *results;
     const void *owner;
@@ -53,9 +61,14 @@ static void run(void *context) {
         &s->call,result_bytes(s),s->worker->config.result_bytes);
 }
 
-static void cancelled(void *context) {
+/* Select one accepted slot on the database owner. Execute the native work
+   after the Executor callback returns: native close/drain may block and
+   must not run inside a Scheduler callback. This pointer is not a queue. */
+static void select_work(void *context) {
     worker_slot *s=context;
-    s->result=(tw_db_worker_result){TW_DB_CANCELLED_NO_EFFECT,0,0};
+    worker_impl *p=s->worker;
+    if(p->ready)abort();
+    p->ready=s;
 }
 
 static void finalized(void *context) {
@@ -63,11 +76,84 @@ static void finalized(void *context) {
     worker_impl *p=s->worker;
     uint64_t index=(uint64_t)(s-p->slots);
     const cflow_event_view event={1,&cmeta_type_uint64,&index};
-    /* Every occupied slot owns one mailbox position. There is one producer
-       per task and no other mailbox sender. Failure is an invariant breach.
-       After publishing, do not touch the slot: the owner may reuse it. */
+    /* Every occupied slot owns one mailbox position. The database owner is
+       the sole producer. Publish after the descriptor and native work have
+       returned. After publishing, do not touch the slot: the Wasm owner may
+       reuse it immediately. */
     if(cflow_mailbox_try_send(&p->completions,&event)!=CFLOW_MAILBOX_OK)
         abort();
+}
+
+/* Called after Executor queue publication and on explicit interruption.
+   Latch the signal under the wait gate, so an early wake cannot be lost
+   between an empty drive quantum and sleep. Never enter the Executor here. */
+static void signal_owner(void *context) {
+    worker_impl *p=context;
+    sync_mutex_lock(&p->gate);
+    p->notified=true;
+    sync_cond_signal(&p->changed);
+    sync_mutex_unlock(&p->gate);
+}
+
+static void database_owner(void *context) {
+    worker_impl *p=context;
+    const size_t capacity=p->config.operations;
+    bool ok=cflow_executor_owner_init_with_capacity(&p->executor,capacity,
+        signal_owner,p);
+    if(ok) {
+        ok=cflow_scheduler_owner_bind_delayed(&p->scheduler,&p->executor,
+            capacity,p->config.operations);
+        if(!ok)cflow_executor_destroy(&p->executor);
+    }
+    sync_mutex_lock(&p->gate);
+    p->initialized=ok;
+    p->started=true;
+    sync_cond_broadcast(&p->changed);
+    sync_mutex_unlock(&p->gate);
+    if(!ok)return;
+
+    for(;;) {
+        /* One bounded shared FIFO quantum. Native work runs on this same
+           thread, but outside the Scheduler/Executor callback. */
+        if(cflow_scheduler_run_one(&p->scheduler)) {
+            worker_slot *s=p->ready;
+            p->ready=NULL;
+            if(s) {
+                run(s);
+                finalized(s);
+            }
+            continue;
+        }
+        sync_mutex_lock(&p->gate);
+        if(p->stopping) {
+            sync_mutex_unlock(&p->gate);
+            break;
+        }
+        if(!p->notified) {
+            cflow_deadline next;
+            if(cflow_scheduler_owner_next_deadline(&p->scheduler,&next)) {
+                const uint64_t now=hrtime();
+                if(next.ns>now) {
+                    const int status=sync_cond_timedwait(&p->changed,&p->gate,
+                        next.ns-now);
+                    if(status!=SALTS_OK&&status!=-ETIMEDOUT)abort();
+                }
+            } else {
+                sync_cond_wait(&p->changed,&p->gate);
+            }
+        }
+        p->notified=false;
+        sync_mutex_unlock(&p->gate);
+    }
+
+    /* Wasm owner seals admission only after all receipts are consumed.
+       No pending descriptor or borrowed callback can survive this join. */
+    if(!cflow_scheduler_wait_idle(&p->scheduler)||
+        cflow_executor_pending(&p->executor)!=0u)abort();
+    cflow_scheduler_destroy(&p->scheduler);
+    if(!cflow_executor_shutdown(&p->executor)||
+        !cflow_executor_wait_idle(&p->executor))abort();
+    cflow_executor_destroy(&p->executor);
 }
 
 static void fail_admission(worker_impl *p,uint64_t operation) {
@@ -93,7 +179,7 @@ static void dispatch_start(void *context,tw_db_bridge *bridge,const tw_db_work *
     s->call=(tw_db_worker_call){*work,now+p->config.timeout_ns,interrupted,s};
     s->result=(tw_db_worker_result){0};
     atomic_store_explicit(&s->cancelled,false,memory_order_release);
-    const cflow_executor_task task={run,cancelled,finalized,s};
+    const cflow_executor_task task={select_work,NULL,NULL,s};
     if(cflow_executor_try_post_task(&p->executor,&task)!=CFLOW_ADMISSION_ACCEPTED) {
         s->occupied=false;
         fail_admission(p,work->operation);
@@ -107,6 +193,7 @@ static void dispatch_cancel(void *context,tw_db_bridge *bridge,uint64_t operatio
         worker_slot *s=&p->slots[i];
         if(s->occupied&&s->call.work.operation==operation) {
             atomic_store_explicit(&s->cancelled,true,memory_order_release);
+            signal_owner(p);
             return;
         }
     }
@@ -122,8 +209,7 @@ tw_db_status tw_db_worker_init(tw_db_worker *worker,tw_db_bridge *bridge,
     size_t budget=config->host_bytes;
     if(!tw_db_budget_take(&budget,1,sizeof(worker_impl))||
         !tw_db_budget_take(&budget,config->operations,sizeof(worker_slot))||
-        !tw_db_budget_take(&budget,config->operations,config->result_bytes)||
-        (uint64_t)config->operations+1u>SIZE_MAX) return TW_DB_LIMIT;
+        !tw_db_budget_take(&budget,config->operations,config->result_bytes)) return TW_DB_LIMIT;
     worker_impl *p=turbowasm_rt_calloc(1,sizeof(*p));
     if(!p)return TW_DB_OUT_OF_MEMORY;
     p->bridge=bridge;p->config=*config;p->owner=sync_thread_current_token();
@@ -137,14 +223,28 @@ tw_db_status tw_db_worker_init(tw_db_worker *worker,tw_db_bridge *bridge,
     const cflow_event_type schema={1,&cmeta_type_uint64};
     if(cflow_mailbox_init(&p->completions,&schema,1,config->operations)!=CFLOW_MAILBOX_OK)
         goto failed;
-    /* One extra executor reservation accommodates the last finalize return
-       tail after its record was consumed. It is not another database slot. */
-    if(!cflow_executor_serial_init_with_capacity(&p->executor,(size_t)config->operations+1u)) {
-        cflow_mailbox_destroy(&p->completions);goto failed;
+    sync_mutex_init(&p->gate);
+    sync_cond_init(&p->changed);
+    if(!p->gate||!p->changed)goto failed_sync;
+    if(sync_thread_create(&p->thread,database_owner,p)!=SALTS_OK)
+        goto failed_sync;
+    /* The Executor and Scheduler must be created on their captured owner,
+       not the Wasm thread. Publish the dispatch only after that init. */
+    sync_mutex_lock(&p->gate);
+    while(!p->started)sync_cond_wait(&p->changed,&p->gate);
+    const bool initialized=p->initialized;
+    sync_mutex_unlock(&p->gate);
+    if(!initialized) {
+        if(sync_thread_join(&p->thread)!=SALTS_OK)abort();
+        goto failed_sync;
     }
     worker->impl=p;
     *out_dispatch=(tw_db_dispatch){p,dispatch_start,dispatch_cancel};
     return TW_DB_OK;
+failed_sync:
+    sync_cond_destroy(&p->changed);
+    sync_mutex_destroy(&p->gate);
+    cflow_mailbox_destroy(&p->completions);
 failed:
     turbowasm_rt_free(p->results);
     turbowasm_rt_free(p->slots);
@@ -187,9 +287,13 @@ tw_db_status tw_db_worker_destroy(tw_db_worker *worker) {
     if(!owner(p))return TW_DB_WRONG_STATE;
     for(size_t i=0;i<p->config.operations;++i)
         if(p->slots[i].occupied)return TW_DB_BUSY;
-    if(!cflow_executor_shutdown(&p->executor)||!cflow_executor_wait_idle(&p->executor))
-        return TW_DB_BUSY;
-    cflow_executor_destroy(&p->executor);
+    sync_mutex_lock(&p->gate);
+    p->stopping=true;
+    sync_cond_signal(&p->changed);
+    sync_mutex_unlock(&p->gate);
+    if(sync_thread_join(&p->thread)!=SALTS_OK)return TW_DB_BUSY;
+    sync_cond_destroy(&p->changed);
+    sync_mutex_destroy(&p->gate);
     cflow_mailbox_destroy(&p->completions);
     turbowasm_rt_free(p->results);
     turbowasm_rt_free(p->slots);
