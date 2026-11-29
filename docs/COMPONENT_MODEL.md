@@ -622,3 +622,28 @@ C1 intentionally does not implement:
 Those are tracked in later #307 slices. The synchronous MVP boundary must stay
 separate from the newer concurrency definitions so scheduler semantics do not
 leak into Core Runtime.
+
+## Application-defined synchronous host imports (M6e.1)
+
+The installed `<component_import.h>` exposes the existing typed Component host
+import boundary without publishing mutable graph or canonical-value layouts.
+Use `turbowasm_component_instance_create_with_host_imports` with an array of
+`turbowasm_component_host_imports` descriptors. The Runtime copies descriptors;
+callback contexts and borrowed Component bytes must outlive the instance and
+its retained calls/values. A stable `can_bind` matches the complete interface
+and function name and actual reflected parameter/result shape. Exactly one
+provider may claim a lowered import. `invoke` reads canonical inputs through
+borrowed accessors and uses `turbowasm_component_import_result_set` to copy a
+caller-owned, resource-free typed public result (including aggregates) using
+the configured Runtime allocator. The setter checks the actual result type.
+Canonical ABI, traps and host wait execution are the existing implementation,
+not an application-specific dispatch or alternate codec. A callback can use
+the retained `turbowasm_host_call_wait` protocol through a resumable call.
+
+This slice intentionally admits synchronous resource-free signatures only;
+arbitrary imported own/borrow resources, endpoint signatures, async-typed host
+imports and combining application imports with the specialized WASI02 public
+constructor are not yet exposed by this registration API. The database WIT
+adapter requires the next resource-ownership gate. See
+`wasm/tests/component_indirect_lower_test.c` for the actual non-WASI typed
+provider and public registration regression (memory32/memory64).

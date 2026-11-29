@@ -85,25 +85,6 @@ typedef struct turbowasm_component_exec_resource_builtin_context {
  * semantics. Capability layers such as WASI 0.2 supply callbacks here without
  * teaching Core Runtime or the Component parser any capability-specific name.
  */
-typedef bool (*turbowasm_component_import_can_bind_fn)(
-    void *context,
-    turbowasm_component_name instance_name,
-    turbowasm_component_name function_name,
-    const turbowasm_component_type_graph *graph,
-    turbowasm_component_type_id function_type);
-
-typedef turbowasm_status (*turbowasm_component_import_invoke_fn)(
-    void *context,
-    turbowasm_host_call *call,
-    turbowasm_component_name instance_name,
-    turbowasm_component_name function_name,
-    const turbowasm_component_type_graph *graph,
-    turbowasm_component_type_id function_type,
-    const turbowasm_component_value *arguments,
-    size_t argument_count,
-    turbowasm_component_value *out_result,
-    turbowasm_trap *trap);
-
 typedef turbowasm_status
 (*turbowasm_component_import_resource_drop_fn)(
     void *context,
@@ -152,6 +133,8 @@ typedef struct turbowasm_component_exec_imports {
      * router selects one owner before calling any resource operation. */
     bool (*resource_claim)(void *context, const turbowasm_component_type_graph *graph,
         uint64_t resource_identity);
+    /* Public value-only admission cannot claim resource/endpoint signatures. */
+    bool value_only;
 } turbowasm_component_exec_imports;
 
 typedef struct turbowasm_component_exec_canon_lower_context {

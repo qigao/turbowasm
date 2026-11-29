@@ -2286,6 +2286,21 @@ static void destroy_partial(
     memset(exec, 0, sizeof(*exec));
 }
 
+static bool component_import_value_signature(const turbowasm_component_type_graph *graph,
+    turbowasm_component_type_id function_type) {
+    const turbowasm_component_type *type = turbowasm_component_type_graph_get(graph,function_type);
+    uint32_t features;
+    if (type == NULL || type->kind != TURBOWASM_COMPONENT_TYPE_FUNCTION || type->as.function.is_async)
+        return false;
+    for (uint32_t i=0u;i<type->as.function.param_count;++i)
+        if (!turbowasm_component_value_type_features(graph,type->as.function.params[i],&features) ||
+            (features & (TURBOWASM_COMPONENT_VALUE_RESOURCES | TURBOWASM_COMPONENT_VALUE_ENDPOINTS)))
+            return false;
+    return !type->as.function.has_result ||
+        (turbowasm_component_value_type_features(graph,type->as.function.result,&features) &&
+         !(features & (TURBOWASM_COMPONENT_VALUE_RESOURCES | TURBOWASM_COMPONENT_VALUE_ENDPOINTS)));
+}
+
 static const turbowasm_component_exec_imports *
 component_import_router_select(
     const turbowasm_component_exec *exec,
@@ -2303,6 +2318,8 @@ component_import_router_select(
         const turbowasm_component_exec_imports *candidate =
             &exec->import_sets[i];
 
+        if (candidate->value_only && !component_import_value_signature(graph,function_type))
+            continue;
         if (!candidate->can_bind(
                 candidate->context,
                 instance_name,

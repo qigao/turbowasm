@@ -26,11 +26,6 @@ typedef struct turbowasm_component_core_module {
     uint32_t size;
 } turbowasm_component_core_module;
 
-typedef struct turbowasm_component_name {
-    const uint8_t *bytes;
-    uint32_t size;
-} turbowasm_component_name;
-
 typedef struct turbowasm_component_core_instantiate_arg {
     turbowasm_component_name name;
     uint32_t instance_index;
