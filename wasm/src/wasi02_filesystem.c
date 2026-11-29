@@ -1091,12 +1091,7 @@ static bool bind_preopens_shape(
             return false;
     }
 
-    if (filesystem->descriptor_identity_bound &&
-        filesystem->descriptor_identity != identity)
-        return false;
-    filesystem->descriptor_identity = identity;
-    filesystem->descriptor_identity_bound = true;
-    return true;
+    return turbowasm_component_host_resource_bind(graph,identity,filesystem,1u);
 }
 
 static const turbowasm_wasi02_type_desc *fs_wasi_type_base(
@@ -1158,13 +1153,7 @@ static bool fs_bind_descriptor_identity(
     identity = resource_type->as.resource.identity;
     if (identity == 0u)
         return false;
-    if (filesystem->descriptor_identity_bound &&
-        filesystem->descriptor_identity != identity)
-        return false;
-
-    filesystem->descriptor_identity = identity;
-    filesystem->descriptor_identity_bound = true;
-    return true;
+    return turbowasm_component_host_resource_bind(graph,identity,filesystem,1u);
 }
 
 static bool fs_bind_stream_identity(
@@ -1206,23 +1195,15 @@ static bool fs_bind_stream_identity(
     if (strcmp(
             resource_desc->as.resource.resource_name,
             "input-stream") == 0) {
-        if (streams->component_input_identity_bound &&
-            streams->component_input_identity != identity)
-            return false;
-        streams->component_input_identity = identity;
-        streams->component_input_identity_bound = true;
-        return true;
+        return turbowasm_component_host_resource_bind(graph,identity,streams,
+            TURBOWASM_WASI02_STREAM_SLOT_INPUT);
     }
 
     if (strcmp(
             resource_desc->as.resource.resource_name,
             "output-stream") == 0) {
-        if (streams->component_output_identity_bound &&
-            streams->component_output_identity != identity)
-            return false;
-        streams->component_output_identity = identity;
-        streams->component_output_identity_bound = true;
-        return true;
+        return turbowasm_component_host_resource_bind(graph,identity,streams,
+            TURBOWASM_WASI02_STREAM_SLOT_OUTPUT);
     }
 
     return false;
@@ -1813,7 +1794,6 @@ static bool imported_resource_identity(
     const turbowasm_component_type *resource_type;
 
     if (filesystem == NULL ||
-        !filesystem->descriptor_identity_bound ||
         graph == NULL ||
         type.kind != TURBOWASM_COMPONENT_TYPE_REF_INDEXED)
         return false;
@@ -1829,8 +1809,7 @@ static bool imported_resource_identity(
         graph, handle_type->as.handle.resource_type);
     if (resource_type == NULL ||
         resource_type->kind != TURBOWASM_COMPONENT_TYPE_RESOURCE ||
-        resource_type->as.resource.identity !=
-            filesystem->descriptor_identity)
+        turbowasm_component_host_resource_kind(graph,resource_type->as.resource.identity,filesystem) != 1u)
         return false;
 
     if (out_kind != NULL)
@@ -1838,11 +1817,10 @@ static bool imported_resource_identity(
     return true;
 }
 
-static bool wasi02_fs_resource_claim(void *context,uint64_t identity) {
+static bool wasi02_fs_resource_claim(void *context,const turbowasm_component_type_graph *graph,uint64_t identity) {
     const turbowasm_wasi02_filesystem *filesystem = context;
     return filesystem != NULL && filesystem->initialized &&
-        filesystem->descriptor_identity_bound &&
-        filesystem->descriptor_identity == identity;
+        turbowasm_component_host_resource_kind(graph,identity,filesystem) == 1u;
 }
 
 static turbowasm_status wasi02_fs_resource_lower(
@@ -1902,6 +1880,7 @@ static turbowasm_status wasi02_fs_resource_lift(
 
 static turbowasm_status wasi02_fs_resource_drop(
     void *context,
+    const turbowasm_component_type_graph *graph,
     uint64_t resource_identity,
     uint32_t handle) {
     turbowasm_wasi02_filesystem *filesystem =
@@ -1909,10 +1888,7 @@ static turbowasm_status wasi02_fs_resource_drop(
     turbowasm_value rep = {0};
     turbowasm_status status;
 
-    if (filesystem == NULL ||
-        !filesystem->initialized ||
-        !filesystem->descriptor_identity_bound ||
-        resource_identity != filesystem->descriptor_identity)
+    if (!wasi02_fs_resource_claim(filesystem,graph,resource_identity))
         return TURBOWASM_TYPE_MISMATCH;
 
     status = turbowasm_component_resource_drop(&filesystem->resources, handle,

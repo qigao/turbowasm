@@ -167,7 +167,8 @@ static void test_stream_and_poll_nominal_routing(void) {
     turbowasm_wasi02_stream_provider stream_provider = {0};
     turbowasm_component_exec_imports stream_imports = {0};
     turbowasm_component_exec_imports poll_imports = {0};
-    turbowasm_component_type_graph graph = {0};
+    turbowasm_component_binary source = {0};
+    turbowasm_component_type_view *view = NULL;
     turbowasm_value rep = {0};
     turbowasm_wasi02_value args[1] = {{0}};
     turbowasm_wasi02_value subscribe_result = {0};
@@ -206,35 +207,33 @@ static void test_stream_and_poll_nominal_routing(void) {
                &poll,
                &poll_imports) == TURBOWASM_OK);
 
-    build_graph(&graph);
+    build_graph(&source.type_graph);
+    assert(turbowasm_component_type_view_create(&source,false,&view)==TURBOWASM_OK);
+    const turbowasm_component_type_graph *graph=&view->binary.type_graph;
 
     assert(stream_imports.can_bind(
         stream_imports.context,
         cname("wasi:io/streams@0.2.8"),
         cname("[method]input-stream.subscribe"),
-        &graph,
+        graph,
         4u));
     assert(stream_imports.can_bind(
         stream_imports.context,
         cname("wasi:io/streams@0.2.8"),
         cname("[method]output-stream.subscribe"),
-        &graph,
+        graph,
         7u));
     assert(stream_imports.can_bind(
         stream_imports.context,
         cname("wasi:io/error@0.2.8"),
         cname("[method]error.to-debug-string"),
-        &graph,
+        graph,
         10u));
 
-    assert(streams.component_input_identity_bound);
-    assert(streams.component_input_identity == UINT64_C(0x101));
-    assert(streams.component_output_identity_bound);
-    assert(streams.component_output_identity == UINT64_C(0x303));
-    assert(streams.component_error_identity_bound);
-    assert(streams.component_error_identity == UINT64_C(0x404));
-    assert(poll.pollable_identity_bound);
-    assert(poll.pollable_identity == UINT64_C(0x202));
+    assert(stream_imports.resource_claim(stream_imports.context,graph,UINT64_C(0x101)));
+    assert(stream_imports.resource_claim(stream_imports.context,graph,UINT64_C(0x303)));
+    assert(stream_imports.resource_claim(stream_imports.context,graph,UINT64_C(0x404)));
+    assert(poll_imports.resource_claim(poll_imports.context,graph,UINT64_C(0x202)));
 
     rep.kind = TURBOWASM_VALUE_I64;
     rep.as.i64 = 11;
@@ -254,7 +253,7 @@ static void test_stream_and_poll_nominal_routing(void) {
         (int32_t)input_resource;
     assert(stream_imports.resource_lower(
                stream_imports.context,
-               &graph,
+               graph,
                turbowasm_component_type_ref_indexed(1u),
                &component_resource,
                &lowered) == TURBOWASM_OK);
@@ -278,18 +277,18 @@ static void test_stream_and_poll_nominal_routing(void) {
      * Pollable is nominally foreign to Streams; the router must select
      * Poll before attempting a resource conversion.
      */
-    assert(!stream_imports.resource_claim(stream_imports.context,UINT64_C(0x202)));
-    assert(poll_imports.resource_claim(poll_imports.context,UINT64_C(0x202)));
+    assert(!stream_imports.resource_claim(stream_imports.context,graph,UINT64_C(0x202)));
+    assert(poll_imports.resource_claim(poll_imports.context,graph,UINT64_C(0x202)));
     assert(stream_imports.resource_lift(
                stream_imports.context,
-               &graph,
+               graph,
                turbowasm_component_type_ref_indexed(3u),
                pollable_resource,
                &component_resource) ==
            TURBOWASM_TYPE_MISMATCH);
     assert(poll_imports.resource_lift(
                poll_imports.context,
-               &graph,
+               graph,
                turbowasm_component_type_ref_indexed(3u),
                pollable_resource,
                &component_resource) == TURBOWASM_OK);
@@ -299,12 +298,12 @@ static void test_stream_and_poll_nominal_routing(void) {
            pollable_resource);
 
     assert(stream_imports.resource_drop(
-               stream_imports.context,
+               stream_imports.context,graph,
                UINT64_C(0x202),
                pollable_resource) ==
            TURBOWASM_TYPE_MISMATCH);
     assert(poll_imports.resource_drop(
-               poll_imports.context,
+               poll_imports.context,graph,
                UINT64_C(0x202),
                pollable_resource) == TURBOWASM_OK);
     assert(probe.poll_drop_calls == 1u);
@@ -314,23 +313,24 @@ static void test_stream_and_poll_nominal_routing(void) {
      * silently accepted by the internal multi-kind table.
      */
     assert(stream_imports.resource_drop(
-               stream_imports.context,
+               stream_imports.context,graph,
                UINT64_C(0x303),
                input_resource) == TURBOWASM_TRAPPED);
     assert(probe.input_drop_calls == 0u);
 
     assert(stream_imports.resource_drop(
-               stream_imports.context,
+               stream_imports.context,graph,
                UINT64_C(0x101),
                input_resource) == TURBOWASM_OK);
     assert(stream_imports.resource_drop(
-               stream_imports.context,
+               stream_imports.context,graph,
                UINT64_C(0x303),
                output_resource) == TURBOWASM_OK);
     assert(probe.input_drop_calls == 1u);
     assert(probe.output_drop_calls == 1u);
 
-    turbowasm_component_type_graph_destroy(&graph);
+    turbowasm_component_type_view_destroy(view);
+    turbowasm_component_type_graph_destroy(&source.type_graph);
     assert(turbowasm_wasi02_streams_destroy(
                &streams) == TURBOWASM_OK);
     assert(turbowasm_wasi02_poll_destroy(

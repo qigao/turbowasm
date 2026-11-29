@@ -85,7 +85,8 @@ static turbowasm_status probe_invoke(
     return TURBOWASM_OK;
 }
 
-static bool probe_resource_claim(void *context,uint64_t identity) {
+static bool probe_resource_claim(void *context,const turbowasm_component_type_graph *graph,uint64_t identity) {
+    (void)graph;
     import_probe *probe = context;
     return probe->resource_owner && identity == UINT64_C(0x1234);
 }
@@ -144,10 +145,12 @@ static turbowasm_status probe_resource_lift(
 
 static turbowasm_status probe_resource_drop(
     void *context,
+    const turbowasm_component_type_graph *graph,
     uint64_t resource_identity,
     uint32_t handle) {
     import_probe *probe = (import_probe *)context;
 
+    (void)graph;
     if (!probe->resource_owner) {
         ++probe->resource_rejections;
         return TURBOWASM_TYPE_MISMATCH;
@@ -320,7 +323,7 @@ static void test_disjoint_sets_route_one_import(void) {
 
     assert(exec.imports.resource_drop(
                exec.imports.context,
-               UINT64_C(0x1234),
+               &resource_graph,UINT64_C(0x1234),
                99u) == TURBOWASM_OK);
     assert(other.drop_calls == 0u);
     assert(clock.drop_calls == 1u);
@@ -335,7 +338,7 @@ static void test_disjoint_sets_route_one_import(void) {
         &resource_value,&handle) == TURBOWASM_TYPE_MISMATCH);
     assert(exec.imports.resource_lift(exec.imports.context,&resource_graph,resource_type,
         88u,&resource_value) == TURBOWASM_TYPE_MISMATCH);
-    assert(exec.imports.resource_drop(exec.imports.context,UINT64_C(0x1234),99u) ==
+    assert(exec.imports.resource_drop(exec.imports.context,&resource_graph,UINT64_C(0x1234),99u) ==
         TURBOWASM_TYPE_MISMATCH);
     assert(other.lower_calls == 0u && other.lift_calls == 0u && other.drop_calls == 0u);
     assert(clock.lower_calls == 1u && clock.lift_calls == 1u && clock.drop_calls == 1u);
@@ -349,11 +352,11 @@ static void test_disjoint_sets_route_one_import(void) {
     clock.resource_status = TURBOWASM_TRAPPED;
     assert(exec.imports.resource_lift(exec.imports.context,&resource_graph,resource_type,
         88u,&resource_value) == TURBOWASM_TRAPPED);
-    assert(exec.imports.resource_drop(exec.imports.context,UINT64_C(0x1234),99u) ==
+    assert(exec.imports.resource_drop(exec.imports.context,&resource_graph,UINT64_C(0x1234),99u) ==
         TURBOWASM_TRAPPED);
     assert(clock.lower_calls == 2u && clock.lift_calls == 2u && clock.drop_calls == 2u);
     assert(other.resource_rejections == 0u);
-    assert(exec.imports.resource_drop(exec.imports.context,UINT64_C(0x4321),99u) ==
+    assert(exec.imports.resource_drop(exec.imports.context,&resource_graph,UINT64_C(0x4321),99u) ==
         TURBOWASM_TYPE_MISMATCH);
     assert(clock.drop_calls == 2u);
 

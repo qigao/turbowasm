@@ -73,7 +73,8 @@ int main(void) {
     turbowasm_wasi02_socket_provider provider = {0};
     turbowasm_wasi02_sockets sockets = {0};
     turbowasm_component_exec_imports imports = {0};
-    turbowasm_component_type_graph graph = {0};
+    turbowasm_component_binary source = {0};
+    turbowasm_component_type_view *view = NULL;
     turbowasm_component_value result = {0};
     turbowasm_component_value lifted = {0};
     turbowasm_trap trap = TURBOWASM_TRAP_NONE;
@@ -89,19 +90,22 @@ int main(void) {
                &sockets, &provider, 4u, 4u) == TURBOWASM_OK);
 
     assert(turbowasm_component_type_graph_allocate(
-               &graph, 3u));
+               &source.type_graph, 3u));
     assert(turbowasm_component_type_graph_define_resource(
-               &graph, 0u, UINT64_C(0x51525354)));
+               &source.type_graph, 0u, UINT64_C(0x51525354)));
     assert(turbowasm_component_type_graph_define_handle(
-               &graph, 1u,
+               &source.type_graph, 1u,
                TURBOWASM_COMPONENT_TYPE_OWN,
                0u));
     assert(turbowasm_component_type_graph_define_function(
-               &graph, 2u,
+               &source.type_graph, 2u,
                NULL, 0u,
                true,
                turbowasm_component_type_ref_indexed(1u)));
-    assert(turbowasm_component_type_graph_validate(&graph));
+    assert(turbowasm_component_type_graph_validate(&source.type_graph));
+
+    assert(turbowasm_component_type_view_create(&source,false,&view)==TURBOWASM_OK);
+    const turbowasm_component_type_graph *graph=&view->binary.type_graph;
 
     assert(turbowasm_wasi02_sockets_imports(
                &sockets, &imports) == TURBOWASM_OK);
@@ -114,18 +118,16 @@ int main(void) {
         imports.context,
         cname("wasi:sockets/instance-network@0.2.8"),
         cname("instance-network"),
-        &graph,
+        graph,
         2u));
-    assert(sockets.component_network_identity_bound);
-    assert(sockets.component_network_identity ==
-           UINT64_C(0x51525354));
+    assert(imports.resource_claim(imports.context,graph,UINT64_C(0x51525354)));
 
     assert(imports.invoke(
                imports.context,
                NULL,
                cname("wasi:sockets/instance-network@0.2.8"),
                cname("instance-network"),
-               &graph,
+               graph,
                2u,
                NULL, 0u,
                &result,
@@ -139,7 +141,7 @@ int main(void) {
 
     assert(imports.resource_lift(
                imports.context,
-               &graph,
+               graph,
                turbowasm_component_type_ref_indexed(1u),
                handle,
                &lifted) == TURBOWASM_OK);
@@ -147,13 +149,14 @@ int main(void) {
     assert((uint32_t)lifted.as.resource_rep.as.i32 == handle);
 
     assert(imports.resource_drop(
-               imports.context,
+               imports.context,graph,
                UINT64_C(0x51525354),
                handle) == TURBOWASM_OK);
     assert(probe.network_drop_calls == 1u);
 
     assert(turbowasm_wasi02_sockets_destroy(
                &sockets) == TURBOWASM_OK);
-    turbowasm_component_type_graph_destroy(&graph);
+    turbowasm_component_type_view_destroy(view);
+    turbowasm_component_type_graph_destroy(&source.type_graph);
     return 0;
 }

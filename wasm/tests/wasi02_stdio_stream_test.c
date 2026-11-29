@@ -118,9 +118,8 @@ static void build_stdin_graph(
 }
 
 static uint32_t invoke_stdin_component_import(
-    turbowasm_wasi02_streams *streams,
     turbowasm_component_exec_imports *imports,
-    turbowasm_component_type_graph *graph) {
+    const turbowasm_component_type_graph *graph) {
     turbowasm_component_value result = {0};
     turbowasm_trap trap = TURBOWASM_TRAP_NONE;
     turbowasm_status status;
@@ -147,8 +146,7 @@ static uint32_t invoke_stdin_component_import(
     assert(trap == TURBOWASM_TRAP_NONE);
     assert(result.kind == TURBOWASM_COMPONENT_TYPE_OWN);
     assert(result.as.resource_rep.kind == TURBOWASM_VALUE_I32);
-    assert(streams->component_input_identity_bound);
-    assert(streams->component_input_identity == UINT64_C(0x7111));
+    assert(imports->resource_claim(imports->context,graph,graph->types[0].as.resource.identity));
 
     return (uint32_t)result.as.resource_rep.as.i32;
 }
@@ -158,7 +156,8 @@ static void test_stdio_component_producer_and_stream_use(void) {
     turbowasm_wasi02_stream_provider provider = {0};
     turbowasm_wasi02_streams streams = {0};
     turbowasm_component_exec_imports imports = {0};
-    turbowasm_component_type_graph graph = {0};
+    turbowasm_component_binary source = {0};
+    turbowasm_component_type_view *view = NULL;
     turbowasm_wasi02_value args[2] = {{0}};
     turbowasm_wasi02_value read_result = {0};
     uint32_t resource;
@@ -176,9 +175,10 @@ static void test_stdio_component_producer_and_stream_use(void) {
     assert(turbowasm_wasi02_streams_imports(
                &streams, &imports) == TURBOWASM_OK);
 
-    build_stdin_graph(&graph);
-    resource = invoke_stdin_component_import(
-        &streams, &imports, &graph);
+    build_stdin_graph(&source.type_graph);
+    assert(turbowasm_component_type_view_create(&source,false,&view)==TURBOWASM_OK);
+    const turbowasm_component_type_graph *graph=&view->binary.type_graph;
+    resource = invoke_stdin_component_import(&imports,graph);
     assert(probe.stdin_calls == 1u);
 
     args[0].kind = TURBOWASM_WASI02_VALUE_RESOURCE;
@@ -205,12 +205,13 @@ static void test_stdio_component_producer_and_stream_use(void) {
     turbowasm_wasi02_value_destroy(&read_result);
 
     assert(imports.resource_drop(
-               imports.context,
+               imports.context,graph,
                UINT64_C(0x7111),
                resource) == TURBOWASM_OK);
     assert(probe.input_drops == 1u);
 
-    turbowasm_component_type_graph_destroy(&graph);
+    turbowasm_component_type_view_destroy(view);
+    turbowasm_component_type_graph_destroy(&source.type_graph);
     assert(turbowasm_wasi02_streams_destroy(
                &streams) == TURBOWASM_OK);
 }
