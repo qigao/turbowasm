@@ -20,16 +20,17 @@ static const tw_db_template writable[]={
 };
 static const tw_db_template readable[]={
     {"item.get",TW_DB_MASK(TW_DB_QUERY),masks,1},
-    {"item.wait",TW_DB_MASK(TW_DB_QUERY),wait_masks,2}
+    {"item.wait",TW_DB_MASK(TW_DB_QUERY),wait_masks,2},
+    {"item.watch",TW_DB_MASK(TW_DB_QUERY),masks,1}
 };
 static const tw_db_alias aliases[]={
     {"mysql",TW_DB_SQL,TW_DB_MASK(TW_DB_ISOLATION_READ_COMMITTED),0,writable,2},
-    {"readonly",TW_DB_SQL,0,0,readable,2},
+    {"readonly",TW_DB_SQL,0,0,readable,3},
     {"bad.tls",TW_DB_SQL,0,0,NULL,0},
     {"fault",TW_DB_SQL,TW_DB_MASK(TW_DB_ISOLATION_READ_COMMITTED),0,writable,2}
 };
 static const tw_db_policy policy={{128,24,64,4,3,16},aliases,4};
-static const tw_db_capacity cap={2,1,1,4,128,32768};
+static const tw_db_capacity cap={2,1,2,4,128,32768};
 static const uint8_t mysql_alias[]={5,0,0,0,'m','y','s','q','l'};
 static const uint8_t readonly_alias[]={8,0,0,0,'r','e','a','d','o','n','l','y'};
 static const uint8_t wrong_tls[]={7,0,0,0,'b','a','d','.','t','l','s'};
@@ -43,6 +44,8 @@ static const uint8_t get[]={8,0,0,0,'i','t','e','m','.','g','e','t',1,0,0,0,
 static const uint8_t wait_query[]={9,0,0,0,'i','t','e','m','.','w','a','i','t',2,0,0,0,
     TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0,
     TW_DB_I64,8,0,0,0,0,0,0,0,0,0,0,0};
+static const uint8_t watch_query[]={10,0,0,0,'i','t','e','m','.','w','a','t','c','h',1,0,0,0,
+    TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0};
 enum { WAIT_SECONDS_OFFSET=35, SERVER_WAIT_SECONDS=20, MYSQL_TIMEOUT_MS=4000 };
 static const uint8_t isolation[]={TW_DB_ISOLATION_READ_COMMITTED,0,0,0};
 static const uint8_t default_isolation[]={0,0,0,0};
@@ -192,9 +195,9 @@ static void command(fixture *f,uint64_t owner,uint8_t id) {
     check_bytes(&f->instance,op,affected,sizeof affected);
     single(&f->instance,DROP,op,TW_DB_OK);
 }
-static uint64_t query_request(fixture *f,uint64_t owner,const uint8_t *request,
-    size_t size,uint8_t id,bool exists) {
-    uint64_t op=issue(f,TW_DB_QUERY,owner,request,size);
+/* Collect the existing terminal QUERY receipt, whether the guest submitted
+ * it alone or while another query was still running. */
+static uint64_t collect_query(fixture *f,uint64_t op,uint8_t id,bool exists) {
     check_bytes(&f->instance,op,exists?metadata:empty_metadata,
         exists?sizeof metadata:sizeof empty_metadata);
     uint64_t cursor=take(&f->instance,op);
@@ -205,6 +208,10 @@ static uint64_t query_request(fixture *f,uint64_t owner,const uint8_t *request,
     } else check_bytes(&f->instance,op,eof,sizeof eof);
     single(&f->instance,DROP,op,TW_DB_OK);
     return cursor;
+}
+static uint64_t query_request(fixture *f,uint64_t owner,const uint8_t *request,
+    size_t size,uint8_t id,bool exists) {
+    return collect_query(f,issue(f,TW_DB_QUERY,owner,request,size),id,exists);
 }
 static uint64_t query(fixture *f,uint64_t owner,uint8_t id,bool exists) {
     uint8_t request[sizeof get];memcpy(request,get,sizeof get);request[21]=id;
@@ -272,6 +279,95 @@ static uint64_t qualify_commit_cancellation(fixture *f,uint64_t sql,uint64_t ro)
     verify(f,ro,16,false);
     verify(f,ro,17,true);
     return ro;
+}
+
+/* Use the same restricted reader account on both native connections.
+ * MySQL exposes that account's own sessions in PROCESSLIST without PROCESS.
+ * The independent fast query returns the known row only while the marked
+ * slow statement is actually executing on the server. A virtual WAIT,
+ * queued request, synthetic provider receipt, or merely fast wall time
+ * cannot satisfy the oracle. */
+static uint64_t qualify_query_overlap(fixture *f,uint64_t sql,uint64_t *reader) {
+    close_ok(f,sql,TW_DB_CLOSE);
+    const uint64_t slow_connection=*reader;
+    const uint64_t observer=open_alias(f,readonly_alias,sizeof readonly_alias);
+    assert(observer!=slow_connection);
+    uint8_t request[sizeof wait_query];
+    memcpy(request,wait_query,sizeof request);
+    request[WAIT_SECONDS_OFFSET]=SERVER_WAIT_SECONDS;
+    const uint64_t started=hrtime();
+    const uint64_t slow=submit(&f->instance,TW_DB_QUERY,slow_connection,
+        request,sizeof request,TW_DB_OK);
+    assert(slow);
+    assert(submit(&f->instance,TW_DB_CLOSE,slow_connection,NULL,0,TW_DB_BUSY)==0);
+    assert(submit(&f->instance,TW_DB_QUERY,slow_connection,get,sizeof get,TW_DB_BUSY)==0);
+
+    uint64_t observed_cursor=0;
+    const uint64_t observe_until=started+UINT64_C(2000000000);
+    while(hrtime()<observe_until) {
+        /* Both QUERY operations reserve native cursor credit; the original
+           slow operation stays admitted while this independent guest await
+           receives only the fast completion. */
+        uint64_t op=issue(f,TW_DB_QUERY,observer,watch_query,sizeof watch_query);
+        turbowasm_value a=i64(op),r[3];
+        call(&f->instance,RECEIPT,&a,1,r,3);
+        assert(r[0].as.i32==TW_DB_OK&&r[1].as.i32==TW_DB_SUCCESS);
+        const bool seen=(uint64_t)r[2].as.i64==sizeof metadata;
+        assert(seen||(uint64_t)r[2].as.i64==sizeof empty_metadata);
+        uint64_t cursor=collect_query(f,op,7,seen);
+        if(seen) {
+            observed_cursor=cursor;
+            break;
+        }
+        close_ok(f,cursor,TW_DB_CLOSE);
+        sleep_ms(10u);
+    }
+    assert(observed_cursor&&hrtime()<observe_until);
+    /* Successful FETCH proves exact guest metadata, NULL and binary data
+       while the independent server statement was still in User sleep. */
+    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    turbowasm_value a=i64(slow),state[2];
+    call(&f->instance,POLL,&a,1,state,2);
+    assert(state[0].as.i32==TW_DB_OK&&state[1].as.i32==TW_DB_RUNNING);
+    fprintf(stderr,"MySQL %s concurrent QUERY: observed server WAIT, fast row and metadata, elapsed=%" PRIu64 " ns\n",
+        TEST_TABLE,hrtime()-started);
+
+    /* Cancel an already-dispatched native statement, before its configured
+       timeout. UNKNOWN is conservative even for the trusted SELECT; no
+       replay or fabricated no-effect claim. Retain the fast snapshot until
+       after the cancelled operation's cursor credit has been reused. */
+    assert(hrtime()-started<(uint64_t)MYSQL_TIMEOUT_MS*UINT64_C(1000000));
+    single(&f->instance,CANCEL,slow,TW_DB_OK);
+    single(&f->instance,CANCEL,slow,TW_DB_OK);
+    settle(&f->bridge,&f->worker,&f->wake,&f->instance,slow);
+    receipt(&f->instance,slow,TW_DB_OUTCOME_UNKNOWN,0);
+    assert(f->last_query_interrupted);
+    turbowasm_value taken[2];call(&f->instance,TAKE,&a,1,taken,2);
+    assert(taken[0].as.i32==TW_DB_WRONG_STATE&&!taken[1].as.i64);
+    single(&f->instance,DROP,slow,TW_DB_OK);
+    assert(submit(&f->instance,TW_DB_QUERY,slow_connection,get,sizeof get,TW_DB_WRONG_STATE)==0);
+    close_ok(f,slow_connection,TW_DB_CLOSE);
+    assert(submit(&f->instance,TW_DB_QUERY,slow_connection,get,sizeof get,TW_DB_INVALID_HANDLE)==0);
+
+    *reader=open_alias(f,readonly_alias,sizeof readonly_alias);
+    assert(*reader!=slow_connection);
+    /* One cursor remains live on the observer. A successful new QUERY/FETCH
+       on the reopened connection requires the cancelled reservation to
+       have been reclaimed both in the manager and in the native provider. */
+    verify(f,*reader,7,true);
+    uint64_t fetch=issue(f,TW_DB_FETCH,observed_cursor,one_row,sizeof one_row);
+    check_bytes(&f->instance,fetch,eof,sizeof eof);
+    single(&f->instance,DROP,fetch,TW_DB_OK);
+    close_ok(f,observed_cursor,TW_DB_CLOSE);
+    verify(f,observer,7,true);
+    close_ok(f,observer,TW_DB_CLOSE);
+    assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    fprintf(stderr,"MySQL %s concurrent QUERY: dispatched cancel UNKNOWN, stale handle, cursor capacity reused, independent snapshot preserved\n",
+        TEST_TABLE);
+    uint64_t reopened=open_alias(f,mysql_alias,sizeof mysql_alias);
+    assert(reopened!=sql);
+    verify(f,reopened,7,true);
+    return reopened;
 }
 
 static uint64_t qualify_read_timeout(fixture *f,uint64_t sql,uint64_t ro) {
@@ -391,14 +487,17 @@ int main(void) {
         "SELECT id,payload,n FROM " TEST_TABLE " WHERE id=?1"
     };
     const char *const reads[]={writes[1],
-        "SELECT id,payload,n FROM " TEST_TABLE " WHERE id=?1 AND SLEEP(?2)=0"};
+        "SELECT id,payload,n FROM " TEST_TABLE " AS " TEST_TABLE "_m3c_wait WHERE id=?1 AND SLEEP(?2)=0",
+        "SELECT id,payload,n FROM " TEST_TABLE " WHERE id=?1 AND EXISTS ("
+        "SELECT 1 FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() "
+        "AND STATE='User sleep' AND INFO LIKE '%" TEST_TABLE "_m3c_wait%')"};
     tw_db_orm_alias native[]={
         {.statements=writes,.statement_count=2,.source.mysql=writer},
-        {.read_only=true,.statements=reads,.statement_count=2,.source.mysql=reader},
+        {.read_only=true,.statements=reads,.statement_count=3,.source.mysql=reader},
         {.source.mysql=bad},
         {.statements=writes,.statement_count=2,.source.mysql=fault}
     };
-    const tw_db_orm_config config={TW_DB_ORM_MYSQL,driver,native,4,2,1,1,16384,
+    const tw_db_orm_config config={TW_DB_ORM_MYSQL,driver,native,4,2,2,1,16384,
         MYSQL_TIMEOUT_MS,8,4096,4096,65536};
     fixture f={0};
     sync_mutex_init(&f.gate_mutex);sync_cond_init(&f.gate_cond);
@@ -451,6 +550,7 @@ int main(void) {
     tx=begin(&f,sql);command(&f,tx,12);close_ok(&f,tx,TW_DB_ROLLBACK);
     verify(&f,ro,12,false);
     ro=qualify_commit_cancellation(&f,sql,ro);
+    sql=qualify_query_overlap(&f,sql,&ro);
     ro=qualify_read_timeout(&f,sql,ro);
     sql=qualify_commit_loss(&f,sql,ro,18,true);
     sql=qualify_commit_loss(&f,sql,ro,19,false);
