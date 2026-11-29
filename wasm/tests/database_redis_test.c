@@ -1014,7 +1014,7 @@ int main(void) {
     component_composition.redis=&component_redis;
     qualify_component_guest(&policy,&capacity,&component_composition,database_component_redis_bytes,
         sizeof database_component_redis_bytes,"run",DATABASE_COMPONENT_REDIS_WAITS,
-        DATABASE_COMPONENT_REDIS_FAILED,DATABASE_COMPONENT_REDIS_RUN_CORE_INDEX);
+        DATABASE_COMPONENT_REDIS_FAILED);
 #endif
     mixed_storage(driver,filename,false);
     assert(remove(filename)==0);

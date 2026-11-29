@@ -17,7 +17,7 @@ typedef struct turbowasm_linker_entry {
     turbowasm_instance_impl *instance;
 } turbowasm_linker_entry;
 
-typedef struct turbowasm_linker_host_function {
+typedef struct turbowasm_linker_function_entry {
     uint8_t *module_name;
     uint32_t module_name_size;
     uint8_t *name;
@@ -28,7 +28,11 @@ typedef struct turbowasm_linker_host_function {
     uint32_t result_count;
     turbowasm_host_function_fn function;
     void *context;
-} turbowasm_linker_host_function;
+    /* A named guest alias retains the exact Core provider/index, never a
+       synchronous host trampoline. The provider is borrowed as for modules. */
+    turbowasm_instance_impl *provider;
+    uint32_t function_index;
+} turbowasm_linker_function_entry;
 
 typedef struct turbowasm_linker_impl {
     turbowasm_runtime_config config;
@@ -36,9 +40,9 @@ typedef struct turbowasm_linker_impl {
     uint32_t count;
     uint32_t capacity;
 
-    turbowasm_linker_host_function *host_functions;
-    uint32_t host_function_count;
-    uint32_t host_function_capacity;
+    turbowasm_linker_function_entry *functions;
+    uint32_t function_count;
+    uint32_t function_capacity;
 } turbowasm_linker_impl;
 
 static bool turbowasm_link_name_equal(
@@ -100,20 +104,20 @@ static bool turbowasm_linker_reserve(
     return true;
 }
 
-static bool turbowasm_linker_host_reserve(
+static bool turbowasm_linker_function_reserve(
     turbowasm_linker_impl *impl,
     uint32_t required) {
     uint32_t next;
-    turbowasm_linker_host_function *grown;
+    turbowasm_linker_function_entry *grown;
 
     if (impl == NULL)
         return false;
-    if (required <= impl->host_function_capacity)
+    if (required <= impl->function_capacity)
         return true;
 
-    next = impl->host_function_capacity == 0u
+    next = impl->function_capacity == 0u
         ? 4u
-        : impl->host_function_capacity;
+        : impl->function_capacity;
     while (next < required) {
         if (next > UINT32_MAX / 2u) {
             next = required;
@@ -126,19 +130,19 @@ static bool turbowasm_linker_host_reserve(
         (uint64_t)SIZE_MAX)
         return false;
 
-    grown = (turbowasm_linker_host_function *)turbowasm_rt_realloc(
-        impl->host_functions, (size_t)next * sizeof(*grown));
+    grown = (turbowasm_linker_function_entry *)turbowasm_rt_realloc(
+        impl->functions, (size_t)next * sizeof(*grown));
     if (grown == NULL)
         return false;
 
-    if (next > impl->host_function_capacity) {
-        memset(grown + impl->host_function_capacity, 0,
-               (size_t)(next - impl->host_function_capacity) *
+    if (next > impl->function_capacity) {
+        memset(grown + impl->function_capacity, 0,
+               (size_t)(next - impl->function_capacity) *
                    sizeof(*grown));
     }
 
-    impl->host_functions = grown;
-    impl->host_function_capacity = next;
+    impl->functions = grown;
+    impl->function_capacity = next;
     return true;
 }
 
@@ -199,13 +203,13 @@ void turbowasm_linker_destroy(
     impl = (turbowasm_linker_impl *)linker->impl;
     for (index = 0u; index < impl->count; ++index)
         turbowasm_rt_free(impl->entries[index].module_name);
-    for (index = 0u; index < impl->host_function_count; ++index) {
-        turbowasm_rt_free(impl->host_functions[index].module_name);
-        turbowasm_rt_free(impl->host_functions[index].name);
-        turbowasm_rt_free(impl->host_functions[index].params);
-        turbowasm_rt_free(impl->host_functions[index].results);
+    for (index = 0u; index < impl->function_count; ++index) {
+        turbowasm_rt_free(impl->functions[index].module_name);
+        turbowasm_rt_free(impl->functions[index].name);
+        turbowasm_rt_free(impl->functions[index].params);
+        turbowasm_rt_free(impl->functions[index].results);
     }
-    turbowasm_rt_free(impl->host_functions);
+    turbowasm_rt_free(impl->functions);
     turbowasm_rt_free(impl->entries);
     turbowasm_rt_free(impl);
     linker->impl = NULL;
@@ -234,10 +238,10 @@ turbowasm_status turbowasm_linker_define_instance(
             return TURBOWASM_LINK_ERROR;
     }
 
-    for (index = 0u; index < impl->host_function_count; ++index) {
+    for (index = 0u; index < impl->function_count; ++index) {
         if (turbowasm_link_name_equal(
-                impl->host_functions[index].module_name,
-                impl->host_functions[index].module_name_size,
+                impl->functions[index].module_name,
+                impl->functions[index].module_name_size,
                 module_name))
             return TURBOWASM_LINK_ERROR;
     }
@@ -273,15 +277,15 @@ turbowasm_status turbowasm_linker_define_instance(
     return TURBOWASM_OK;
 }
 
-turbowasm_status turbowasm_linker_define_host_function(
+static turbowasm_status define_named_function(
     turbowasm_linker *linker,
     turbowasm_name module_name,
     turbowasm_name name,
     const turbowasm_host_function_type *type,
     turbowasm_host_function_fn function,
-    void *context) {
+    void *context,turbowasm_instance_impl *provider,uint32_t function_index) {
     turbowasm_linker_impl *impl;
-    turbowasm_linker_host_function *entry;
+    turbowasm_linker_function_entry *entry;
     uint8_t *module_copy = NULL;
     uint8_t *name_copy = NULL;
     turbowasm_value_kind *params = NULL;
@@ -290,20 +294,22 @@ turbowasm_status turbowasm_linker_define_host_function(
     turbowasm_runtime_scope scope;
 
     if (linker == NULL || linker->impl == NULL ||
-        type == NULL || function == NULL ||
+        (provider == NULL && (type == NULL || function == NULL)) ||
+        (provider != NULL && (type != NULL || function != NULL)) ||
         (module_name.size != 0u && module_name.bytes == NULL) ||
-        (name.size != 0u && name.bytes == NULL) ||
-        (type->param_count != 0u && type->params == NULL) ||
-        (type->result_count != 0u && type->results == NULL) ||
-        type->param_count > UINT32_MAX ||
-        type->result_count > UINT32_MAX)
+        (name.size != 0u && name.bytes == NULL))
+        return TURBOWASM_INVALID_ARGUMENT;
+    if(type != NULL &&
+        ((type->param_count != 0u && type->params == NULL) ||
+         (type->result_count != 0u && type->results == NULL) ||
+         type->param_count > UINT32_MAX || type->result_count > UINT32_MAX))
         return TURBOWASM_INVALID_ARGUMENT;
 
-    for (index = 0u; index < (uint32_t)type->param_count; ++index) {
+    for (index = 0u; type != NULL && index < (uint32_t)type->param_count; ++index) {
         if (!turbowasm_host_value_kind_valid(type->params[index]))
             return TURBOWASM_INVALID_ARGUMENT;
     }
-    for (index = 0u; index < (uint32_t)type->result_count; ++index) {
+    for (index = 0u; type != NULL && index < (uint32_t)type->result_count; ++index) {
         if (!turbowasm_host_value_kind_valid(type->results[index]))
             return TURBOWASM_INVALID_ARGUMENT;
     }
@@ -316,9 +322,9 @@ turbowasm_status turbowasm_linker_define_host_function(
                 module_name))
             return TURBOWASM_LINK_ERROR;
     }
-    for (index = 0u; index < impl->host_function_count; ++index) {
-        turbowasm_linker_host_function *existing =
-            &impl->host_functions[index];
+    for (index = 0u; index < impl->function_count; ++index) {
+        turbowasm_linker_function_entry *existing =
+            &impl->functions[index];
         if (turbowasm_link_name_equal(
                 existing->module_name,
                 existing->module_name_size,
@@ -343,36 +349,38 @@ turbowasm_status turbowasm_linker_define_host_function(
             goto out_of_memory;
         memcpy(name_copy, name.bytes, name.size);
     }
-    if (type->param_count != 0u) {
+    if (type != NULL && type->param_count != 0u) {
         params = (turbowasm_value_kind *)turbowasm_rt_malloc(
             type->param_count * sizeof(*params));
         if (params == NULL)
             goto out_of_memory;
         memcpy(params, type->params, type->param_count * sizeof(*params));
     }
-    if (type->result_count != 0u) {
+    if (type != NULL && type->result_count != 0u) {
         results = (turbowasm_value_kind *)turbowasm_rt_malloc(
             type->result_count * sizeof(*results));
         if (results == NULL)
             goto out_of_memory;
         memcpy(results, type->results, type->result_count * sizeof(*results));
     }
-    if (impl->host_function_count == UINT32_MAX ||
-        !turbowasm_linker_host_reserve(
-            impl, impl->host_function_count + 1u))
+    if (impl->function_count == UINT32_MAX ||
+        !turbowasm_linker_function_reserve(
+            impl, impl->function_count + 1u))
         goto out_of_memory;
 
-    entry = &impl->host_functions[impl->host_function_count++];
+    entry = &impl->functions[impl->function_count++];
     entry->module_name = module_copy;
     entry->module_name_size = module_name.size;
     entry->name = name_copy;
     entry->name_size = name.size;
     entry->params = params;
-    entry->param_count = (uint32_t)type->param_count;
+    entry->param_count = type != NULL ? (uint32_t)type->param_count : 0u;
     entry->results = results;
-    entry->result_count = (uint32_t)type->result_count;
+    entry->result_count = type != NULL ? (uint32_t)type->result_count : 0u;
     entry->function = function;
     entry->context = context;
+    entry->provider = provider;
+    entry->function_index = function_index;
     turbowasm_runtime_scope_leave(scope);
     return TURBOWASM_OK;
 
@@ -385,8 +393,25 @@ out_of_memory:
     return TURBOWASM_OUT_OF_MEMORY;
 }
 
-static const turbowasm_linker_host_function *
-turbowasm_linker_find_host_function(
+turbowasm_status turbowasm_linker_define_host_function(
+    turbowasm_linker *linker,turbowasm_name module_name,turbowasm_name name,
+    const turbowasm_host_function_type *type,turbowasm_host_function_fn function,void *context) {
+    return define_named_function(linker,module_name,name,type,function,context,NULL,0u);
+}
+
+turbowasm_status turbowasm_linker_define_function_alias(
+    turbowasm_linker *linker,turbowasm_name module_name,turbowasm_name name,
+    const turbowasm_instance *provider,uint32_t function_index) {
+    if(provider==NULL||provider->impl==NULL)return TURBOWASM_INVALID_ARGUMENT;
+    turbowasm_instance_impl *impl=provider->impl;
+    const turbowasm_module_impl *module=turbowasm_module_impl_get(impl->module);
+    if(module==NULL||turbowasm_validation_context_function(&module->validation,function_index)==NULL)
+        return TURBOWASM_INVALID_ARGUMENT;
+    return define_named_function(linker,module_name,name,NULL,NULL,NULL,impl,function_index);
+}
+
+static const turbowasm_linker_function_entry *
+turbowasm_linker_find_function(
     const turbowasm_linker_impl *impl,
     turbowasm_name module_name,
     turbowasm_name name) {
@@ -395,9 +420,9 @@ turbowasm_linker_find_host_function(
     if (impl == NULL)
         return NULL;
 
-    for (index = 0u; index < impl->host_function_count; ++index) {
-        const turbowasm_linker_host_function *entry =
-            &impl->host_functions[index];
+    for (index = 0u; index < impl->function_count; ++index) {
+        const turbowasm_linker_function_entry *entry =
+            &impl->functions[index];
         if (turbowasm_link_name_equal(
                 entry->module_name,
                 entry->module_name_size,
@@ -460,7 +485,7 @@ static bool turbowasm_link_memory_limits_match(
 
 static bool turbowasm_link_host_type_matches(
     const turbowasm_validation_func_type *expected,
-    const turbowasm_linker_host_function *host) {
+    const turbowasm_linker_function_entry *host) {
     uint32_t index;
 
     if (expected == NULL || !expected->defined || host == NULL ||
@@ -494,6 +519,36 @@ turbowasm_linker_find_export(
             return export_desc;
     }
     return NULL;
+}
+
+/* Both namespace exports and inline aliases bind through the same Core
+ * function validation/ownership contract. Preserve actual semantic type
+ * identity, imported-function target and store affinity. */
+static turbowasm_status bind_guest_function(
+    turbowasm_instance_impl *instance,const turbowasm_module_impl *module,
+    uint32_t import_index,turbowasm_instance_impl *provider,uint32_t function_index,
+    turbowasm_linked_function *binding) {
+    if(import_index>=module->summary.imported_function_count)return TURBOWASM_MALFORMED_MODULE;
+    if(instance->store!=provider->store&&(instance->store!=NULL||provider->store!=NULL))
+        return TURBOWASM_TYPE_MISMATCH;
+    const turbowasm_module_impl *provider_module=turbowasm_module_impl_get(provider->module);
+    if(provider_module==NULL)return TURBOWASM_LINK_ERROR;
+    const turbowasm_validation_func_type *expected_type=
+        turbowasm_validation_context_function_type(&module->validation,import_index);
+    const turbowasm_validation_func_type *actual_type=
+        turbowasm_validation_context_function_type(&provider_module->validation,function_index);
+    if(!turbowasm_validation_defined_type_matches(actual_type,expected_type))
+        return TURBOWASM_TYPE_MISMATCH;
+    const turbowasm_validation_function *function=
+        turbowasm_validation_context_function(&provider_module->validation,function_index);
+    if(function==NULL)return TURBOWASM_LINK_ERROR;
+    if(function->imported) {
+        if(function_index>=provider->linked_function_count)return TURBOWASM_LINK_ERROR;
+        const turbowasm_linked_function *linked=&provider->linked_functions[function_index];
+        if(linked->provider==NULL&&linked->host_function==NULL)return TURBOWASM_LINK_ERROR;
+    }
+    binding->provider=provider;binding->function_index=function_index;
+    return TURBOWASM_OK;
 }
 
 turbowasm_status turbowasm_linker_bind_instance(
@@ -575,7 +630,7 @@ turbowasm_status turbowasm_linker_bind_instance(
         const turbowasm_import_desc *import_desc =
             &module->validation.imports[import_index];
         const turbowasm_linker_entry *provider_entry;
-        const turbowasm_linker_host_function *host_function = NULL;
+        const turbowasm_linker_function_entry *host_function = NULL;
         const turbowasm_module_impl *provider_module;
         const turbowasm_export_desc *export_desc;
 
@@ -583,7 +638,7 @@ turbowasm_status turbowasm_linker_bind_instance(
             linker_impl, import_desc->module_name);
 
         if (import_desc->kind == TURBOWASM_EXTERN_FUNCTION) {
-            host_function = turbowasm_linker_find_host_function(
+            host_function = turbowasm_linker_find_function(
                 linker_impl,
                 import_desc->module_name,
                 import_desc->name);
@@ -597,6 +652,13 @@ turbowasm_status turbowasm_linker_bind_instance(
                     goto fail;
                 }
 
+                if(host_function->provider!=NULL) {
+                    result=bind_guest_function(instance,module,import_desc->item_index,
+                        host_function->provider,host_function->function_index,
+                        &function_bindings[import_desc->item_index]);
+                    if(result!=TURBOWASM_OK)goto fail;
+                    continue;
+                }
                 expected_type =
                     turbowasm_validation_context_function_type(
                         &module->validation,
@@ -646,60 +708,13 @@ turbowasm_status turbowasm_linker_bind_instance(
         }
 
         if (import_desc->kind == TURBOWASM_EXTERN_FUNCTION) {
-            const turbowasm_validation_func_type *expected_type;
-            const turbowasm_validation_func_type *actual_type;
-            const turbowasm_validation_function *provider_function;
-
-            if (import_desc->item_index >=
-                module->summary.imported_function_count) {
-                result = TURBOWASM_MALFORMED_MODULE;
-                goto fail;
+            if(import_desc->item_index>=module->summary.imported_function_count) {
+                result=TURBOWASM_MALFORMED_MODULE;goto fail;
             }
-
-            expected_type =
-                turbowasm_validation_context_function_type(
-                    &module->validation,
-                    import_desc->item_index);
-            actual_type =
-                turbowasm_validation_context_function_type(
-                    &provider_module->validation,
-                    export_desc->item_index);
-            if (!turbowasm_validation_defined_type_matches(
-                    actual_type, expected_type)) {
-                result = TURBOWASM_TYPE_MISMATCH;
-                goto fail;
-            }
-
-            provider_function =
-                turbowasm_validation_context_function(
-                    &provider_module->validation,
-                    export_desc->item_index);
-            if (provider_function == NULL) {
-                result = TURBOWASM_LINK_ERROR;
-                goto fail;
-            }
-            if (provider_function->imported) {
-                const turbowasm_linked_function *linked;
-
-                if (export_desc->item_index >=
-                    provider_entry->instance->linked_function_count) {
-                    result = TURBOWASM_LINK_ERROR;
-                    goto fail;
-                }
-
-                linked = &provider_entry->instance
-                    ->linked_functions[export_desc->item_index];
-                if (linked->provider == NULL &&
-                    linked->host_function == NULL) {
-                    result = TURBOWASM_LINK_ERROR;
-                    goto fail;
-                }
-            }
-
-            function_bindings[import_desc->item_index].provider =
-                provider_entry->instance;
-            function_bindings[import_desc->item_index].function_index =
-                export_desc->item_index;
+            result=bind_guest_function(instance,module,import_desc->item_index,
+                provider_entry->instance,export_desc->item_index,
+                &function_bindings[import_desc->item_index]);
+            if(result!=TURBOWASM_OK)goto fail;
             continue;
         }
 

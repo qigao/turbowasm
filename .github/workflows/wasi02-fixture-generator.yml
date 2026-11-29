@@ -6,6 +6,7 @@ on:
       - "wasm/tests/wasi02/fixtures/src/**"
       - "wasm/tests/wasi02/fixtures/generated/**"
       - ".github/workflows/wasi02-fixture-generator.yml"
+      - "cmake/ci/download-wasm-tools.sh"
   push:
     branches:
       - master
@@ -13,6 +14,7 @@ on:
       - "wasm/tests/wasi02/fixtures/src/**"
       - "wasm/tests/wasi02/fixtures/generated/**"
       - ".github/workflows/wasi02-fixture-generator.yml"
+      - "cmake/ci/download-wasm-tools.sh"
   workflow_dispatch:
 
 permissions:
@@ -39,15 +41,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/wasm-tools.tar.gz"
-          url="https://github.com/bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux.tar.gz"
-          curl --fail --location --retry 3 --output "$archive" "$url"
-          echo "${WASM_TOOLS_SHA256}  $archive" | sha256sum --check -
-          mkdir -p "$RUNNER_TEMP/wasm-tools"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/wasm-tools"
-          tool="$(find "$RUNNER_TEMP/wasm-tools" -type f -name wasm-tools -perm -u+x | head -n1)"
-          test -n "$tool"
-          "$tool" --version
+          tool="$(bash cmake/ci/download-wasm-tools.sh "$RUNNER_TEMP/wasm-tools")"
           echo "WASM_TOOLS=$tool" >> "$GITHUB_ENV"
 
       - name: Generate Component binaries

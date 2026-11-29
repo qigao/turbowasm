@@ -2598,6 +2598,12 @@ if(TARGET TurboWasm::DatabaseComponent)
   target_link_libraries(turbowasm_database_sqlite_test PRIVATE TurboWasm::DatabaseComponent)
   target_include_directories(turbowasm_database_sqlite_test PRIVATE "${PROJECT_SOURCE_DIR}/wasm/src")
   target_compile_definitions(turbowasm_database_sqlite_test PRIVATE TW_DB_TEST_COMPONENT=1)
+  # The existing Linux x64 native job supplies the actual generated Component.
+  # Local/non-toolchain profiles still run the checked-in native fixture.
+  if(DEFINED ENV{TW_DB_COMPONENT_TOOLCHAIN_PATH})
+    target_compile_definitions(turbowasm_database_sqlite_test PRIVATE
+      TW_DB_COMPONENT_TOOLCHAIN_PATH="$ENV{TW_DB_COMPONENT_TOOLCHAIN_PATH}")
+  endif()
 endif()
 target_compile_features(turbowasm_database_sqlite_test PRIVATE c_std_11)
 add_test(NAME turbowasm_database_sqlite_test COMMAND turbowasm_database_sqlite_test)
@@ -2610,6 +2616,10 @@ if(TURBOWASM_ENABLE_MIR_JIT)
   if(TARGET TurboWasm::DatabaseComponent)
     target_link_libraries(turbowasm_database_sqlite_mir_test PRIVATE TurboWasm::DatabaseComponent)
     target_compile_definitions(turbowasm_database_sqlite_mir_test PRIVATE TW_DB_TEST_COMPONENT=1)
+    if(DEFINED ENV{TW_DB_COMPONENT_TOOLCHAIN_PATH})
+      target_compile_definitions(turbowasm_database_sqlite_mir_test PRIVATE
+        TW_DB_COMPONENT_TOOLCHAIN_PATH="$ENV{TW_DB_COMPONENT_TOOLCHAIN_PATH}")
+    endif()
   endif()
   target_compile_features(turbowasm_database_sqlite_mir_test PRIVATE c_std_11)
   add_test(NAME turbowasm_database_sqlite_mir_test COMMAND turbowasm_database_sqlite_mir_test)
