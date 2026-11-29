@@ -1,5 +1,7 @@
-#include "database_redis.h"
+#include "database_native.h"
 #include "database_guest_test.h"
+#include <orm.h>
+#include <orm_runtime.h>
 #include "database_fault_test.h"
 #include <stdlib.h>
 #ifdef TW_DB_TEST_MIR
@@ -12,18 +14,36 @@
 
 #define COMMANDS (TW_DB_MASK(TW_DB_GET)|TW_DB_MASK(TW_DB_SET)|TW_DB_MASK(TW_DB_DEL)| \
     TW_DB_MASK(TW_DB_EXISTS)|TW_DB_MASK(TW_DB_HGET)|TW_DB_MASK(TW_DB_HSET))
+static const uint32_t sql_masks[]={TW_DB_MASK(TW_DB_I64),TW_DB_MASK(TW_DB_BLOB)};
+static const tw_db_template sql_templates[]={
+    {"item.put",TW_DB_MASK(TW_DB_EXECUTE),sql_masks,2},
+    {"item.get",TW_DB_MASK(TW_DB_QUERY),sql_masks,1}
+};
 static const tw_db_alias grants[]={
     {"cache",TW_DB_REDIS,0,COMMANDS,NULL,0},
     {"readonly",TW_DB_REDIS,0,TW_DB_MASK(TW_DB_GET),NULL,0},
     {"bad.auth",TW_DB_REDIS,0,COMMANDS,NULL,0},
-    {"fault",TW_DB_REDIS,0,COMMANDS,NULL,0}
+    {"fault",TW_DB_REDIS,0,COMMANDS,NULL,0},
+    {"local",TW_DB_SQL,TW_DB_MASK(TW_DB_ISOLATION_DEFAULT),0,sql_templates,2}
 };
-static const tw_db_policy policy={{256,24,64,4,3,16},grants,4};
-static const tw_db_capacity capacity={2,0,0,4,128,32768};
+static const tw_db_policy policy={{256,24,64,4,3,16},grants,5};
+static const tw_db_capacity capacity={2,1,1,4,128,32768};
 static const uint8_t cache[]={5,0,0,0,'c','a','c','h','e'};
 static const uint8_t readonly[]={8,0,0,0,'r','e','a','d','o','n','l','y'};
 static const uint8_t bad_auth[]={8,0,0,0,'b','a','d','.','a','u','t','h'};
 static const uint8_t fault_alias[]={5,0,0,0,'f','a','u','l','t'};
+static const uint8_t local_alias[]={5,0,0,0,'l','o','c','a','l'};
+static const uint8_t sql_put[]={8,0,0,0,'i','t','e','m','.','p','u','t',2,0,0,0,
+    TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0,TW_DB_BLOB,4,0,0,0,0,0xff,'a',0};
+static const uint8_t sql_get[]={8,0,0,0,'i','t','e','m','.','g','e','t',1,0,0,0,
+    TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0};
+static const uint8_t isolation[]={0,0,0,0},one_row[]={1,0,0,0};
+static const uint8_t affected[]={1,0,0,0,0,0,0,0};
+static const uint8_t sql_metadata[]={1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,
+    7,0,0,0,'p','a','y','l','o','a','d'};
+static const uint8_t sql_empty_metadata[]={1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+static const uint8_t sql_page[]={1,0,0,0,1,0,0,0,1,0,0,0,
+    TW_DB_BLOB,4,0,0,0,0,0xff,'a',0};
 static const uint8_t key_bytes[]={0,'a',':',0xff,'b'};
 static const uint8_t hash_bytes[]={0,'h',':',0xff,'b'};
 static const uint8_t field_bytes[]={0,'f',0xff};
@@ -38,7 +58,7 @@ static const uint8_t zero_reply[]={TW_DB_I64,8,0,0,0,0,0,0,0,0,0,0,0};
 static const uint8_t one_reply[]={TW_DB_I64,8,0,0,0,1,0,0,0,0,0,0,0};
 
 typedef struct fixture {
-    tw_db_redis provider;
+    tw_db_native provider;
     tw_db_worker worker;
     tw_db_bridge bridge;
     turbowasm_module module;
@@ -46,7 +66,12 @@ typedef struct fixture {
     turbowasm_instance instance;
     wake_signal wake;
     tw_db_redis_alias aliases[4];
+    const tw_db_redis_alias *redis_bindings[5];
     tw_db_redis_config config;
+    tw_db_orm_alias sql_alias;
+    const tw_db_orm_alias *sql_bindings[5];
+    tw_db_orm_config sql_config;
+    tw_db_native_config composition;
     unsigned starts;
     uint64_t last_deadline,last_finished;
     bool last_interrupted;
@@ -62,7 +87,7 @@ static tw_db_worker_step step(void *context,const tw_db_worker_call *call,
     uint8_t *bytes,size_t cap) {
     fixture *f=context;
     if(call->phase==TW_DB_WORKER_START)++f->starts;
-    tw_db_worker_step out=tw_db_redis_step(&f->provider,call,bytes,cap);
+    tw_db_worker_step out=tw_db_native_step(&f->provider,call,bytes,cap);
     if(call->work.request.opcode==TW_DB_REDIS_COMMAND&&out.kind==TW_DB_WORKER_DONE) {
         f->last_deadline=call->deadline_ns;
         f->last_finished=hrtime();
@@ -71,7 +96,7 @@ static tw_db_worker_step step(void *context,const tw_db_worker_call *call,
     return out;
 }
 
-static void init(fixture *f,const char *instance_name) {
+static void init(fixture *f,const char *instance_name,const char *driver,const char *filename) {
     const char *port=required("TW_REDIS_PORT");
     char *end=NULL;
     unsigned long n=strtoul(port,&end,10);
@@ -84,18 +109,38 @@ static void init(fixture *f,const char *instance_name) {
     unsigned long relay=strtoul(fault_port,&end,10);
     assert(end!=fault_port&&!*end&&relay>0&&relay<=UINT16_MAX&&relay!=n);
     f->aliases[3].port=(uint16_t)relay;
+    for(size_t i=0;i<4u;++i)f->redis_bindings[i]=&f->aliases[i];
     static const uint8_t tenant[]="ci:tenant",app[]="wasm:" ENGINE;
     f->config=(tw_db_redis_config){
-        .aliases=f->aliases,.alias_count=4,
+        .aliases=f->redis_bindings,.alias_count=5,
         .tenant={tenant,sizeof tenant-1u},.application={app,sizeof app-1u},
         .instance={(const uint8_t *)instance_name,strlen(instance_name)},
         .connections=2,.host_bytes=16384,.max_key_bytes=256,
         .max_command_bytes=1024,.max_reply_bytes=512,.max_buffer_bytes=1024,
         .receive_chunk_bytes=128,.drain_timeout_ns=UINT64_C(3000000000)};
+    static const char *const sql_statements[]={
+        "INSERT INTO items(id,payload) VALUES(?1,?2)",
+        "SELECT payload FROM items WHERE id=?1"
+    };
+    f->sql_alias=(tw_db_orm_alias){.statements=sql_statements,.statement_count=2,
+        .source.filename=filename};
+    f->sql_bindings[4]=&f->sql_alias;
+    f->sql_config=(tw_db_orm_config){TW_DB_ORM_SQLITE,driver,f->sql_bindings,5,1,1,1,
+        16384,1000,8,4096,4096,65536};
+    f->composition=(tw_db_native_config){.sqlite=&f->sql_config,.redis=&f->config,.host_bytes=1024};
+    /* Missing and multiply bound aliases are configuration errors, never
+       alternate native routes. No backend work has started here. */
+    f->sql_bindings[4]=NULL;
+    assert(tw_db_native_init(&f->provider,&policy,&f->composition)==TW_DB_INVALID_REQUEST&&!f->provider.impl);
+    f->sql_bindings[4]=&f->sql_alias;
+    f->sql_bindings[0]=&f->sql_alias;
+    assert(tw_db_native_init(&f->provider,&policy,&f->composition)==TW_DB_INVALID_REQUEST&&!f->provider.impl);
+    f->sql_bindings[0]=NULL;
     tw_db_redis_config invalid=f->config;
     invalid.max_key_bytes=1;
-    assert(tw_db_redis_init(&f->provider,&policy,&invalid)==TW_DB_LIMIT&&!f->provider.impl);
-    assert(tw_db_redis_init(&f->provider,&policy,&f->config)==TW_DB_OK);
+    tw_db_native_config invalid_composition=f->composition;invalid_composition.redis=&invalid;
+    assert(tw_db_native_init(&f->provider,&policy,&invalid_composition)==TW_DB_LIMIT&&!f->provider.impl);
+    assert(tw_db_native_init(&f->provider,&policy,&f->composition)==TW_DB_OK);
     /* Leave time for the real relay observation, then prove expiry without
        a wake or guest cancel. The mailbox test wait remains ten seconds. */
     const tw_db_worker_config wc={4,128,16384,UINT64_C(5000000000),step,f};
@@ -296,13 +341,103 @@ static void destroy(fixture *f,const pending_fault *pending) {
     cflow_waitable wait=tw_db_worker_waitable(&f->worker);cflow_waitable_cancel(&wait);
     assert(tw_db_worker_destroy(&f->worker)==TW_DB_OK);
     assert(tw_db_bridge_destroy(&f->bridge)==TW_DB_OK);
-    assert(tw_db_redis_destroy(&f->provider)==TW_DB_OK);
+    assert(tw_db_native_destroy(&f->provider)==TW_DB_OK);
     sync_cond_destroy(&f->wake.cond);sync_mutex_destroy(&f->wake.mutex);
 }
 
+static void mixed_storage(const char *driver,const char *filename,bool setup) {
+    orm_error_t error;orm_error_init(&error);
+    orm_runtime_config_t config;orm_runtime_config_init(&config);
+    orm_runtime_t *rt=NULL;
+    assert(orm_runtime_create(&config,&rt,&error)==ORM_STATUS_OK);
+    orm_driver_load_config_t load={0};load.struct_size=(uint32_t)sizeof load;
+    load.abi_version=ORM_RUNTIME_ABI_VERSION;load.module_path=orm_view(driver);
+    load.expected_driver_id=orm_view("sqlite");
+    assert(orm_runtime_load_driver(rt,&load,&error)==ORM_STATUS_OK);
+    orm_config_t cfg;orm_config(&cfg);
+    const orm_option_t options[]={{orm_view("filename"),orm_view(filename)},
+        {orm_view("open_mode"),orm_view(setup?"read_write_create":"read_only")}};
+    cfg.driver=orm_view("sqlite");cfg.options=options;cfg.option_count=2;
+    orm_connection_t *db=NULL;
+    assert(orm_runtime_connect(rt,&cfg,&db,&error)==ORM_STATUS_OK);
+    orm_query_t *query=NULL;orm_result_t *result=NULL;
+    assert(orm_raw(db,orm_view(setup?"CREATE TABLE items(id INTEGER PRIMARY KEY,payload BLOB NOT NULL)":
+        "SELECT id,payload FROM items ORDER BY id"),&query,&error)==ORM_STATUS_OK);
+    assert(orm_query_execute(query,&result,&error)==ORM_STATUS_OK);
+    if(!setup) {
+        uint64_t count=0;int64_t id=0;orm_blob_t blob={0};
+        assert(orm_result_row_count(result,&count,&error)==ORM_STATUS_OK&&count==1u);
+        assert(orm_result_get_int64(result,0,0,&id,&error)==ORM_STATUS_OK&&id==7);
+        assert(orm_result_get_blob(result,0,1,&blob,&error)==ORM_STATUS_OK&&
+            blob.size==binary.size&&!memcmp(blob.data,binary.data,binary.size));
+    }
+    orm_result_destroy(result);
+    assert(orm_query_close(query,&error)==ORM_STATUS_OK);orm_query_release(query);
+    assert(orm_connection_close(db,&error)==ORM_STATUS_OK);orm_connection_release(db);
+    assert(orm_runtime_close(rt,&error)==ORM_STATUS_OK);orm_runtime_release(rt);
+}
+
+static void mixed_query(fixture *f,uint64_t owner,uint8_t id,bool exists) {
+    uint8_t req[sizeof sql_get];memcpy(req,sql_get,sizeof req);req[21]=id;
+    uint64_t op=issue(f,TW_DB_QUERY,owner,req,sizeof req);
+    check_bytes(&f->instance,op,exists?sql_metadata:sql_empty_metadata,
+        exists?sizeof sql_metadata:sizeof sql_empty_metadata);
+    uint64_t cursor=take(&f->instance,op);
+    if(exists) {
+        op=issue(f,TW_DB_FETCH,cursor,one_row,sizeof one_row);
+        check_bytes(&f->instance,op,sql_page,sizeof sql_page);
+        single(&f->instance,DROP,op,TW_DB_OK);
+    }
+    close_ok(f,cursor);
+}
+
+static void qualify_mixed(fixture *f,uint64_t redis) {
+    uint64_t op=issue(f,TW_DB_OPEN_SQL,0,local_alias,sizeof local_alias);
+    receipt(&f->instance,op,TW_DB_SUCCESS,0);
+    uint64_t db=take(&f->instance,op);
+    assert(db!=redis);
+    /* Both backends use local native slot 1, but the manager's alias and
+       handle identity select exactly one backend; quota is aggregate. */
+    assert(submit(&f->instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_LIMIT)==0);
+    uint8_t req[256];size_t n=request(req,sizeof req,TW_DB_GET,&key,1);
+    unsigned before=f->starts;
+    assert(submit(&f->instance,TW_DB_REDIS_COMMAND,db,req,n,TW_DB_INVALID_HANDLE)==0);
+    assert(submit(&f->instance,TW_DB_QUERY,redis,sql_get,sizeof sql_get,TW_DB_INVALID_HANDLE)==0);
+    assert(f->starts==before);
+    op=issue(f,TW_DB_BEGIN,db,isolation,sizeof isolation);receipt(&f->instance,op,TW_DB_SUCCESS,0);
+    uint64_t tx=take(&f->instance,op);
+    op=issue(f,TW_DB_EXECUTE,tx,sql_put,sizeof sql_put);
+    check_bytes(&f->instance,op,affected,sizeof affected);single(&f->instance,DROP,op,TW_DB_OK);
+    mixed_query(f,tx,7,true);
+    const tw_db_bytes args[]={key,binary};
+    command(f,redis,TW_DB_SET,args,2,ok_reply,sizeof ok_reply);
+    command(f,redis,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    finish_ok(&f->bridge,&f->worker,&f->wake,&f->instance,tx,TW_DB_COMMIT);
+    mixed_query(f,db,7,true);
+    op=issue(f,TW_DB_BEGIN,db,isolation,sizeof isolation);receipt(&f->instance,op,TW_DB_SUCCESS,0);
+    tx=take(&f->instance,op);
+    uint8_t put[sizeof sql_put];memcpy(put,sql_put,sizeof put);put[21]=8;
+    op=issue(f,TW_DB_EXECUTE,tx,put,sizeof put);
+    check_bytes(&f->instance,op,affected,sizeof affected);single(&f->instance,DROP,op,TW_DB_OK);
+    finish_ok(&f->bridge,&f->worker,&f->wake,&f->instance,tx,TW_DB_ROLLBACK);
+    mixed_query(f,db,8,false);
+    command(f,redis,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    command(f,redis,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
+    close_ok(f,db);
+    assert(submit(&f->instance,TW_DB_QUERY,db,sql_get,sizeof sql_get,TW_DB_INVALID_HANDLE)==0);
+    fprintf(stderr,"Mixed " ENGINE ": shared policy/owner, aggregate capacity, SQL transaction and Redis value verified\n");
+}
+
 int main(void) {
+    char driver[4096],filename[4096],cwd[4096];
+    int path_length=snprintf(driver,sizeof driver,"%s/lib/turbodb/drivers/turbodb_driver_sqlite.so",required("TURBODB_ROOT"));
+    assert(path_length>0&&(size_t)path_length<sizeof driver);
+    assert(getcwd(cwd,sizeof cwd));
+    path_length=snprintf(filename,sizeof filename,"%s/turbowasm-mixed-" ENGINE "-%ld.sqlite",cwd,(long)getpid());
+    assert(path_length>0&&(size_t)path_length<sizeof filename);
+    mixed_storage(driver,filename,true);
     fixture a={0},b={0};
-    init(&a,"instance-a");init(&b,"instance-b");
+    init(&a,"instance-a",driver,filename);init(&b,"instance-b",driver,filename);
     uint64_t op=issue(&a,TW_DB_OPEN_REDIS,0,bad_auth,sizeof bad_auth);
     receipt(&a.instance,op,TW_DB_FAILED_NO_EFFECT,0);
     single(&a.instance,DROP,op,TW_DB_OK);
@@ -359,7 +494,7 @@ int main(void) {
        drained, the host explicitly reopens its persistent namespace.
        This is not a replay or a second simultaneous owner of that identity. */
     fixture reopened={0};
-    init(&reopened,"instance-a");
+    init(&reopened,"instance-a",driver,filename);
     uint64_t fresh=open_alias(&reopened,fault_alias,sizeof fault_alias);
     command(&reopened,fresh,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
     command(&reopened,fresh,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
@@ -367,7 +502,10 @@ int main(void) {
     command(&reopened,old_direct,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
     command(&reopened,old_direct,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
     close_ok(&reopened,old_direct);
+    qualify_mixed(&reopened,fresh);
     destroy(&reopened,NULL);destroy(&b,NULL);
+    mixed_storage(driver,filename,false);
+    assert(remove(filename)==0);
     fprintf(stderr,"Redis " ENGINE ": binary/nil/empty, six commands, wrong type, namespace isolation, ACL denial, capacity and drain passed\n");
     return 0;
 }

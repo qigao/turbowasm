@@ -123,28 +123,19 @@ else()
   target_compile_options(turbowasm_database_worker PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# SQL provider composes the released native ORM, never Runtime internals.
-add_library(turbowasm_database_orm STATIC
+# Native providers share one validated alias composition, outside Runtime.
+add_library(turbowasm_database_native STATIC
+  wasm/src/database_native.c
   wasm/src/database_orm.c
-  wasm/src/database_sql_result.c)
-target_compile_features(turbowasm_database_orm PRIVATE c_std_11)
-target_include_directories(turbowasm_database_orm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
-target_link_libraries(turbowasm_database_orm PRIVATE turbowasm_database_worker turbowasm_database_core TurboWasm::Runtime Orm::C Salts::Core)
+  wasm/src/database_sql_result.c
+  wasm/src/database_redis.c)
+target_compile_features(turbowasm_database_native PRIVATE c_std_11)
+target_include_directories(turbowasm_database_native PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
+target_link_libraries(turbowasm_database_native PRIVATE turbowasm_database_worker turbowasm_database_core TurboWasm::Runtime Orm::C TurboDB::Redis CMeta::CFlow Salts::Core)
 if(MSVC)
-  target_compile_options(turbowasm_database_orm PRIVATE /W4)
+  target_compile_options(turbowasm_database_native PRIVATE /W4)
 else()
-  target_compile_options(turbowasm_database_orm PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# Redis provider uses the same private database owner; Runtime stays neutral.
-add_library(turbowasm_database_redis STATIC wasm/src/database_redis.c)
-target_compile_features(turbowasm_database_redis PRIVATE c_std_11)
-target_include_directories(turbowasm_database_redis PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
-target_link_libraries(turbowasm_database_redis PRIVATE turbowasm_database_worker turbowasm_database_core TurboWasm::Runtime TurboDB::Redis CMeta::CFlow Salts::Core)
-if(MSVC)
-  target_compile_options(turbowasm_database_redis PRIVATE /W4)
-else()
-  target_compile_options(turbowasm_database_redis PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(turbowasm_database_native PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 if(TURBOWASM_ENABLE_COMPONENT)

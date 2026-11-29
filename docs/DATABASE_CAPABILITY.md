@@ -1145,3 +1145,42 @@ actual downloaded bytes. All other dependency pins and the #469 deadline,
 shutdown, native WAIT, loss and persistence assertions remain unchanged.
 Exact downstream CI must pass to confirm that this correction resolves
 #967; upstream success alone is not that evidence.
+
+## 30. M5a one native composition and mixed SQLite/Redis (#445)
+
+M4 is qualified: #469 merged after native CI #968 8/8, Spec #568
+13/13, Linux ordinary 249/249, real MySQL interpreter/MIR 15.28/15.27 s
+and real Redis interpreter/MIR 5.02 s each. All eight Redis relay
+retirements passed with the published TurboDB 0.1.9 ownership correction.
+
+Replace separate host-facing ORM/Redis provider compositions with one
+private native composition, one static build target and one Worker step.
+Each global policy alias index must have exactly one explicit binding
+in the SQLite, MySQL or Redis backend group, with matching grant kind.
+Reject missing, multiply bound, wrong-kind, or unused backend groups
+at host initialization. SQL and Redis adapters consume the same global
+alias indices; NULL bindings are not grants and are never selected.
+The configuration is immutable for the whole owner lifetime. No remapped
+guest token, copied policy view, provider fallback or parallel worker.
+The alias selects a backend even when independent native slot numbers
+coincide. The manager remains authoritative for global handle identity,
+aggregate resource limits, child relationships and receipt delivery.
+Each backend retains its separately bounded native resources and its
+existing single production implementation. SQLite and MySQL can be
+configured simultaneously, with one ORM runtime per explicitly selected
+driver group; Redis retains its bounded NativeIO runtime.
+
+Migrate every real SQLite/MySQL/Redis guest fixture to the unified
+composition; replace the two separate CMake/Slate provider targets.
+Keep provider-neutral Runtime and synthetic core/worker fixtures unchanged.
+Extend existing Linux live Redis interpreter/MIR tests with actual SQLite
+on the same guest/bridge/worker. Verify aggregate two-connection pressure,
+wrong-kind rejection before native entry, SQL BEGIN/INSERT/QUERY/FETCH,
+Redis SET/GET during a live SQL transaction, COMMIT and ROLLBACK, stale
+handle rejection, independent close and post-join SQLite persistence.
+Use a host-created disposable SQLite file and existing released ORM
+driver, no guest paths, separate test executable or CI job. These are
+independent database operations, not a distributed transaction or a
+cache-coherence contract. Actual cross-provider WAIT overlap, live mixed
+shutdown, three-backend MySQL/SQLite/Redis execution and parked guest
+interruption remain next M5 gates. No new CI result claimed here.

@@ -97,7 +97,8 @@ tw_db_status tw_db_orm_init(tw_db_orm *provider,const tw_db_policy *policy,
     uint32_t isolation_mask=0;
     for(size_t i=0;i<config->alias_count;++i) {
         const tw_db_alias *a=&policy->aliases[i];
-        const tw_db_orm_alias *n=&config->aliases[i];
+        const tw_db_orm_alias *n=config->aliases[i];
+        if(!n)continue; /* shared native composition validates exact alias ownership */
         if(a->kind!=TW_DB_SQL||a->redis_command_mask||
             (a->isolation_mask&~supported_isolations(config->driver))||
             (a->isolation_mask&&(!config->transactions||n->read_only))||
@@ -185,13 +186,13 @@ static bool create_runtime(sql_impl *p) {
 
 static tw_db_worker_result open_connection(sql_impl *p,const tw_db_worker_call *call) {
     const size_t alias=call->work.request.alias_index;
-    if(alias>=p->config.alias_count)return result(TW_DB_FAILED_NO_EFFECT);
+    if(alias>=p->config.alias_count||!p->config.aliases[alias])abort();
     size_t i=0;
     while(i<p->config.connections&&p->slots[i].connection)++i;
     if(i==p->config.connections)return result(TW_DB_FAILED_NO_EFFECT);
     if(call->interrupted(call->interrupt_context))return result(TW_DB_CANCELLED_NO_EFFECT);
     if(!p->runtime&&!create_runtime(p))return result(TW_DB_FAILED_NO_EFFECT);
-    const tw_db_orm_alias *a=&p->config.aliases[alias];
+    const tw_db_orm_alias *a=p->config.aliases[alias];
     orm_config_t cfg;
     orm_config(&cfg);
     orm_option_t options[8];
@@ -337,7 +338,7 @@ static tw_db_worker_step progress_mysql_query(sql_impl *p,sql_slot *s,
 static tw_db_worker_step execute_sql(sql_impl *p,sql_slot *s,
     orm_transaction_t *tx,const tw_db_worker_call *call,uint8_t *bytes,size_t capacity) {
     const tw_db_request *q=&call->work.request;
-    const tw_db_orm_alias *a=&p->config.aliases[s->alias];
+    const tw_db_orm_alias *a=p->config.aliases[s->alias];
     const bool query_rows=q->opcode==TW_DB_QUERY;
     if((!query_rows&&a->read_only)||q->template_index>=a->statement_count||
         capacity<(query_rows?16u:8u))return terminal(TW_DB_FAILED_NO_EFFECT);
@@ -408,7 +409,7 @@ static tw_db_worker_result begin_transaction(sql_impl *p,sql_slot *s,
     uint32_t isolation=call->work.request.isolation;
     if(isolation>TW_DB_ISOLATION_SERIALIZABLE||
         !(supported_isolations(p->config.driver)&TW_DB_MASK(isolation))||
-        p->config.aliases[s->alias].read_only||s->transaction_active)
+        p->config.aliases[s->alias]->read_only||s->transaction_active)
         return result(TW_DB_FAILED_NO_EFFECT);
     orm_isolation_t native;
     switch(isolation) {

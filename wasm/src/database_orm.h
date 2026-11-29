@@ -3,7 +3,7 @@
 
 #include "database_worker.h"
 
-/* Private native SQL provider, one explicitly selected driver per instance.
+/* Private native SQL backend, one explicitly selected driver per backend group.
  * The host supplies immutable paths and trusted single-statement DML or side-effect-free SELECT templates in the
  * same order as its policy. QUERY grants must not contain mutating functions,
  * RETURNING commands, or other state-changing statements.
@@ -34,7 +34,7 @@ typedef struct tw_db_orm_alias {
 typedef struct tw_db_orm_config {
     tw_db_orm_driver driver;
     const char *driver_path;
-    const tw_db_orm_alias *aliases;
+    const tw_db_orm_alias *const *aliases; /* indexed by shared policy; NULL for other backends */
     size_t alias_count;
     uint32_t connections, cursors, transactions;
     size_t host_bytes;
