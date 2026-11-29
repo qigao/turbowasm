@@ -3,14 +3,22 @@
 
 #include "database_bridge.h"
 #include <cflow/event.h>
+#include <cflow/scheduler.h>
 
 typedef struct tw_db_worker { void *impl; } tw_db_worker;
+
+typedef enum tw_db_worker_phase {
+    TW_DB_WORKER_START, TW_DB_WORKER_RESUME, TW_DB_WORKER_WAIT_FAILED
+} tw_db_worker_phase;
 
 typedef struct tw_db_worker_call {
     tw_db_work work;
     uint64_t deadline_ns;
     bool (*interrupted)(void *context);
     void *interrupt_context;
+    cflow_scheduler *scheduler; /* borrowed on the database owner */
+    tw_db_worker_phase phase;
+    uint64_t started_ns;
 } tw_db_worker_call;
 
 typedef struct tw_db_worker_result {
@@ -19,20 +27,38 @@ typedef struct tw_db_worker_result {
     size_t size;
 } tw_db_worker_result;
 
-/* Executes on one dedicated database owner thread, outside CFlow Scheduler
- * and Executor callbacks. The native resource identities are created, used
- * and drained on that same owner. The callback borrows call and result
- * storage until return, and must not enter the bridge,
- * retain guest pointers, or write beyond capacity. It owns the effect/rollback
- * evidence: interruption alone never establishes CANCELLED_NO_EFFECT. */
-typedef tw_db_worker_result (*tw_db_worker_execute_fn)(void *context,
+typedef enum tw_db_worker_step_kind {
+    TW_DB_WORKER_DONE=1, TW_DB_WORKER_AGAIN, TW_DB_WORKER_WAIT
+} tw_db_worker_step_kind;
+
+typedef struct tw_db_worker_step {
+    tw_db_worker_step_kind kind;
+    tw_db_worker_result result; /* only DONE transfers a receipt */
+    cflow_waitable waitable;    /* only WAIT borrows a waitable */
+} tw_db_worker_step;
+
+static inline tw_db_worker_step tw_db_worker_done(tw_db_worker_result result) {
+    return (tw_db_worker_step){.kind=TW_DB_WORKER_DONE,.result=result};
+}
+
+/* One provider lifecycle, on the dedicated database owner outside callbacks.
+ * START admits native work once; AGAIN advances one bounded step; WAIT borrows
+ * a waitable whose wake executes on this owner through the supplied Scheduler.
+ * On wake resume once; interruption disarms an outstanding WAIT before resume.
+ * WAIT_FAILED reports rejected arm and requires checked native cleanup + DONE.
+ * A resumed interrupted operation must settle (not wait or restart). DONE
+ * certifies no retained operation/request/waker; only it publishes a receipt.
+ * Native resources, call and result storage remain pinned through DONE.
+ * Never enter the bridge, retain guest pointers or exceed result capacity.
+ * Interruption after admission alone does not prove CANCELLED_NO_EFFECT. */
+typedef tw_db_worker_step (*tw_db_worker_step_fn)(void *context,
     const tw_db_worker_call *call,uint8_t *result,size_t capacity);
 
 typedef struct tw_db_worker_config {
     uint32_t operations;
     size_t result_bytes, host_bytes;
     uint64_t timeout_ns;
-    tw_db_worker_execute_fn execute;
+    tw_db_worker_step_fn step;
     void *context;
 } tw_db_worker_config;
 

@@ -16,7 +16,9 @@ typedef struct worker_slot {
     tw_db_worker_call call;
     tw_db_worker_result result;
     atomic_bool cancelled;
-    bool occupied; /* owner only */
+    bool occupied; /* Wasm owner only */
+    bool active, waiting, woke; /* database owner only */
+    cflow_waitable waitable;
 } worker_slot;
 
 struct worker_impl {
@@ -30,6 +32,7 @@ struct worker_impl {
     sync_cond_t changed;
     bool started, initialized, notified, stopping; /* under gate */
     worker_slot *ready; /* database owner only: one selected FIFO record */
+    size_t next_active; /* round-robin continuation cursor */
     worker_slot *slots;
     uint8_t *results;
     const void *owner;
@@ -48,17 +51,6 @@ static bool interrupted(void *context) {
     worker_slot *s=context;
     return atomic_load_explicit(&s->cancelled,memory_order_acquire)||
         hrtime()>=s->call.deadline_ns;
-}
-
-static void run(void *context) {
-    worker_slot *s=context;
-    if(interrupted(s)) {
-        /* No provider callback was entered: cancellation is known no-effect. */
-        s->result=(tw_db_worker_result){TW_DB_CANCELLED_NO_EFFECT,0,0};
-        return;
-    }
-    s->result=s->worker->config.execute(s->worker->config.context,
-        &s->call,result_bytes(s),s->worker->config.result_bytes);
 }
 
 /* Select one accepted slot on the database owner. Execute the native work
@@ -82,6 +74,82 @@ static void finalized(void *context) {
        reuse it immediately. */
     if(cflow_mailbox_try_send(&p->completions,&event)!=CFLOW_MAILBOX_OK)
         abort();
+}
+
+/* Native WAIT wakers are driven by this same delayed owner Scheduler.
+   The callback only records readiness, never enters the driver. */
+static void ready_wait(void *context) {
+    worker_slot *s=context;
+    s->woke=true;
+}
+
+static bool runnable(worker_slot *s) {
+    return s->active&&(!s->waiting||s->woke||interrupted(s));
+}
+
+static void progress_slot(worker_slot *s) {
+    worker_impl *p=s->worker;
+    const bool starting=s->call.phase==TW_DB_WORKER_START;
+    if(s->waiting) {
+        /* A delivered Timer wake must preserve the publisher's ready bit.
+           Only an outstanding registration needs to be cancelled. */
+        if(!s->woke)cflow_waitable_cancel(&s->waitable);
+        s->waitable=(cflow_waitable){0};
+        s->waiting=s->woke=false;
+    }
+    tw_db_worker_step step;
+    if(starting&&interrupted(s)) {
+        step=tw_db_worker_done((tw_db_worker_result){TW_DB_CANCELLED_NO_EFFECT,0,0});
+    } else {
+        step=p->config.step(p->config.context,&s->call,result_bytes(s),p->config.result_bytes);
+    }
+    if(step.kind==TW_DB_WORKER_DONE) {
+        s->result=step.result;
+        s->active=false;
+        finalized(s);
+        return; /* Never touch s after publishing the mailbox receipt. */
+    }
+    if(s->call.phase==TW_DB_WORKER_WAIT_FAILED)abort();
+    s->call.phase=TW_DB_WORKER_RESUME;
+    if(step.kind==TW_DB_WORKER_AGAIN)return;
+    if(step.kind!=TW_DB_WORKER_WAIT)abort();
+    s->waitable=step.waitable;
+    s->waiting=true;
+    s->woke=false;
+    if(!cflow_waitable_arm(&s->waitable,(cflow_waker){ready_wait,s})) {
+        /* The provider still owns the native operation. Report failure
+           directly to its cleanup step, never retry arm or execute SQL again. */
+        s->waitable=(cflow_waitable){0};
+        s->waiting=false;
+        s->call.phase=TW_DB_WORKER_WAIT_FAILED;
+    }
+}
+
+static bool progress_active(worker_impl *p) {
+    /* No additional queue: only database-owner state is read before an
+       active slot is selected; inactive slots may belong to the Wasm owner. */
+    for(size_t i=0;i<p->config.operations;++i) {
+        size_t index=p->next_active;
+        if(++p->next_active==p->config.operations)p->next_active=0;
+        worker_slot *s=&p->slots[index];
+        if(runnable(s)) {
+            progress_slot(s);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool next_deadline(worker_impl *p,cflow_deadline *out) {
+    bool found=cflow_scheduler_owner_next_deadline(&p->scheduler,out);
+    for(size_t i=0;i<p->config.operations;++i) {
+        worker_slot *s=&p->slots[i];
+        if(s->active&&(!found||s->call.deadline_ns<out->ns)) {
+            out->ns=s->call.deadline_ns;
+            found=true;
+        }
+    }
+    return found;
 }
 
 /* Called after Executor queue publication and on explicit interruption.
@@ -115,15 +183,19 @@ static void database_owner(void *context) {
     for(;;) {
         /* One bounded shared FIFO quantum. Native work runs on this same
            thread, but outside the Scheduler/Executor callback. */
-        if(cflow_scheduler_run_one(&p->scheduler)) {
-            worker_slot *s=p->ready;
-            p->ready=NULL;
-            if(s) {
-                run(s);
-                finalized(s);
-            }
-            continue;
+        const bool dispatched=cflow_scheduler_run_one(&p->scheduler);
+        worker_slot *s=p->ready;
+        p->ready=NULL;
+        if(s) {
+            s->active=true;
+            s->call.scheduler=&p->scheduler;
+            s->call.started_ns=hrtime();
+            progress_slot(s);
         }
+        /* One continuation per dispatch quantum, even under sustained
+           admission or a large result. WAIT never occupies the owner. */
+        const bool advanced=progress_active(p);
+        if(dispatched||advanced)continue;
         sync_mutex_lock(&p->gate);
         if(p->stopping) {
             sync_mutex_unlock(&p->gate);
@@ -131,7 +203,7 @@ static void database_owner(void *context) {
         }
         if(!p->notified) {
             cflow_deadline next;
-            if(cflow_scheduler_owner_next_deadline(&p->scheduler,&next)) {
+            if(next_deadline(p,&next)) {
                 const uint64_t now=hrtime();
                 if(next.ns>now) {
                     const int status=sync_cond_timedwait(&p->changed,&p->gate,
@@ -176,7 +248,8 @@ static void dispatch_start(void *context,tw_db_bridge *bridge,const tw_db_work *
         fail_admission(p,work->operation);return;
     }
     s->occupied=true;
-    s->call=(tw_db_worker_call){*work,now+p->config.timeout_ns,interrupted,s};
+    s->call=(tw_db_worker_call){.work=*work,.deadline_ns=now+p->config.timeout_ns,
+        .interrupted=interrupted,.interrupt_context=s,.phase=TW_DB_WORKER_START};
     s->result=(tw_db_worker_result){0};
     atomic_store_explicit(&s->cancelled,false,memory_order_release);
     const cflow_executor_task task={select_work,NULL,NULL,s};
@@ -204,7 +277,7 @@ static void dispatch_cancel(void *context,tw_db_bridge *bridge,uint64_t operatio
 tw_db_status tw_db_worker_init(tw_db_worker *worker,tw_db_bridge *bridge,
     const tw_db_worker_config *config,tw_db_dispatch *out_dispatch) {
     if(!worker||worker->impl||!bridge||bridge->impl||!config||!out_dispatch||
-        !config->execute||!config->operations||!config->result_bytes||
+        !config->step||!config->operations||!config->result_bytes||
         !config->timeout_ns) return TW_DB_INVALID_REQUEST;
     size_t budget=config->host_bytes;
     if(!tw_db_budget_take(&budget,1,sizeof(worker_impl))||

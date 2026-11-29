@@ -124,7 +124,7 @@ static void pause_commit(fixture *f,commit_gate stage) {
     sync_mutex_unlock(&f->gate_mutex);
 }
 
-static tw_db_worker_result execute(void *context,const tw_db_worker_call *call,
+static tw_db_worker_step execute(void *context,const tw_db_worker_call *call,
     uint8_t *bytes,size_t capacity) {
     fixture *f=context;
     const tw_db_opcode op=call->work.request.opcode;
@@ -133,14 +133,10 @@ static tw_db_worker_result execute(void *context,const tw_db_worker_call *call,
         ++f->native_commits;
     }
     if(op==TW_DB_EXECUTE)++f->native_writes;
-    uint64_t started=0;
-    if(op==TW_DB_QUERY) {
-        ++f->native_queries;
-        started=hrtime();
-    }
-    tw_db_worker_result out=tw_db_orm_execute(&f->provider,call,bytes,capacity);
-    if(op==TW_DB_QUERY) {
-        f->last_query_ns=hrtime()-started;
+    if(op==TW_DB_QUERY&&call->phase==TW_DB_WORKER_START)++f->native_queries;
+    tw_db_worker_step out=tw_db_orm_step(&f->provider,call,bytes,capacity);
+    if(op==TW_DB_QUERY&&out.kind==TW_DB_WORKER_DONE) {
+        f->last_query_ns=hrtime()-call->started_ns;
         f->last_query_interrupted=call->interrupted(call->interrupt_context);
     }
     if(op==TW_DB_COMMIT)pause_commit(f,GATE_AFTER_COMMIT);

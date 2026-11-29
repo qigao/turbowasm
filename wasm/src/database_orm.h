@@ -54,7 +54,7 @@ typedef struct tw_db_orm_config {
  * Credentials never cross guest memory or appear in guest receipts. */
 tw_db_status tw_db_orm_init(tw_db_orm *provider,const tw_db_policy *policy,
     const tw_db_orm_config *config);
-tw_db_worker_result tw_db_orm_execute(void *context,const tw_db_worker_call *call,
+tw_db_worker_step tw_db_orm_step(void *context,const tw_db_worker_call *call,
     uint8_t *bytes,size_t capacity);
 /* Call only after bridge drain and worker join; no native cleanup on the
  * WASM owner. BUSY preserves a live native connection/runtime. */

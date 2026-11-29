@@ -923,3 +923,36 @@ slice replaces the provider's selected nontransactional MySQL QUERY
 execution with bounded start/progress/WAIT/close, retaining one canonical
 SQL binding and snapshot projection path. The existence of the production
 Scheduler here is not yet evidence of overlapping native guest queries.
+
+## 23. M3c.5c native asynchronous MySQL QUERY (#443)
+
+Replace the private provider callback's run-to-completion result with one
+START/RESUME/WAIT_FAILED lifecycle returning DONE, AGAIN or WAIT. Existing
+worker slots own all continuation state and one borrowed waitable; no
+second task queue, executor or public guest API. The database owner drives
+one shared Scheduler descriptor and one round-robin runnable continuation
+per loop. WAIT is armed once; its owner-affine wake marks readiness only.
+Cancellation or host deadline disarms outstanding WAIT before native
+cleanup. Failed arm enters the same provider's checked cleanup step, not
+a repeated registration or synchronous fallback. The next sleep is bounded
+by both the real Scheduler deadline and active operation deadlines.
+
+Nontransactional MySQL QUERY now requires the driver's native WAIT model
+and uses TurboDB's dynamic result start/progress/close exclusively. A
+connection owns one admitted async operation and its pre-reserved cursor
+credit; only DONE plus checked native close transfers the materialized
+snapshot. Failed start/progress, cancellation after native admission, arm
+failure and failed native drain do not establish no effect; the existing
+UNKNOWN receipt quarantines the resource, without replay. Before native
+admission cancellation remains CANCELLED_NO_EFFECT. The timeout is bounded
+by both the configured native query deadline and the remaining worker
+budget. Transactional SQL, SQLite, commands and controls retain their
+distinct synchronous execution contract on the same owner. All SQL paths
+share the existing parameter binding and checked result projection.
+Native close stays outside Scheduler callbacks and may block the database
+owner; it never blocks the Wasm execution owner.
+
+The existing worker, SQLite and real MySQL interpreter/MIR tests now use
+the one provider lifecycle and count each logical query at START, not
+each continuation. Actual independent guest overlap and cancellation
+during a dispatched WAIT still require the separate M3c.5d server oracle.

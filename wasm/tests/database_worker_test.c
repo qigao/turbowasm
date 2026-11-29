@@ -66,7 +66,7 @@ typedef struct backend {
     uintptr_t native;
 } backend;
 
-static tw_db_worker_result execute(void *context,const tw_db_worker_call *call,
+static tw_db_worker_step execute(void *context,const tw_db_worker_call *call,
     uint8_t *bytes,size_t capacity) {
     backend *b=context;
     const void *thread=sync_thread_current_token();
@@ -74,11 +74,12 @@ static tw_db_worker_result execute(void *context,const tw_db_worker_call *call,
     if(!b->lane)b->lane=thread;
     assert(thread==b->lane);
     assert(call->deadline_ns>=hrtime());
+    assert(call->phase==TW_DB_WORKER_START&&call->scheduler);
     switch(call->work.request.opcode) {
     case TW_DB_OPEN_SQL:
         assert(!call->work.native_owner);
         ++b->opens;
-        return (tw_db_worker_result){TW_DB_SUCCESS,++b->native,0};
+        return tw_db_worker_done((tw_db_worker_result){TW_DB_SUCCESS,++b->native,0});
     case TW_DB_EXECUTE: {
         assert(call->work.native_kind==TW_DB_SQL&&call->work.native_owner);
         tw_db_reader r={call->work.request.arguments.data,call->work.request.arguments.size};
@@ -91,16 +92,16 @@ static tw_db_worker_result execute(void *context,const tw_db_worker_call *call,
             assert(call->interrupted(call->interrupt_context));
             /* The worker entered native work: only the provider decides
                whether cancellation is no-effect. Simulate an uncertain write. */
-            return (tw_db_worker_result){TW_DB_OUTCOME_UNKNOWN,0,0};
+            return tw_db_worker_done((tw_db_worker_result){TW_DB_OUTCOME_UNKNOWN,0,0});
         }
         assert(capacity>=sizeof payload);
         memcpy(bytes,payload,sizeof payload);
-        return (tw_db_worker_result){TW_DB_SUCCESS,0,sizeof payload};
+        return tw_db_worker_done((tw_db_worker_result){TW_DB_SUCCESS,0,sizeof payload});
     }
     case TW_DB_CLOSE:
         assert(call->work.native_kind==TW_DB_SQL&&call->work.native_owner);
         ++b->closes;
-        return (tw_db_worker_result){TW_DB_SUCCESS,0,0};
+        return tw_db_worker_done((tw_db_worker_result){TW_DB_SUCCESS,0,0});
     default:
         assert(!"unexpected operation");
         abort();
