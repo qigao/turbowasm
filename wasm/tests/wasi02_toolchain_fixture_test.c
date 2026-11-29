@@ -1,6 +1,7 @@
 #include <wasi02.h>
 
 #include "wasi02_toolchain_fixtures.h"
+#include "../src/component_api_internal.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -23,7 +24,9 @@ typedef struct fixture_probe {
     uint32_t subscribe_calls;
     uint32_t input_drop_calls;
     uint32_t poll_ready_calls;
+    uint32_t poll_arm_calls;
     uint32_t poll_drop_calls;
+    bool poll_ready;
 
     uint32_t fs_close_calls;
 
@@ -115,7 +118,16 @@ static turbowasm_status poll_ready(
         rep.as.i64 != 77)
         return TURBOWASM_INVALID_ARGUMENT;
     ++probe->poll_ready_calls;
-    *out_ready = true;
+    *out_ready = probe->poll_ready;
+    return TURBOWASM_OK;
+}
+
+static turbowasm_status poll_arm(void *context,turbowasm_value rep,uintptr_t *out_token) {
+    fixture_probe *probe = context;
+    assert(rep.kind == TURBOWASM_VALUE_I64 && rep.as.i64 == 77);
+    assert(out_token != NULL);
+    ++probe->poll_arm_calls;
+    *out_token = (uintptr_t)0x404u;
     return TURBOWASM_OK;
 }
 
@@ -314,6 +326,91 @@ static uint64_t run_integer_fixture(
     return value;
 }
 
+/* The pinned wasm-tools corpus has overlapping nominal declarations:
+ * pollable in stream-poll-block and tcp-socket in socket-create-tcp.
+ * Keep the first execution's stream and pollable live across the second
+ * Component's entire creation, call and destruction. No fabricated type IDs. */
+static void run_shared_resource_fixtures(turbowasm_wasi02 *wasi02,fixture_probe *probe) {
+    turbowasm_component stream_component = {0},tcp_component = {0};
+    turbowasm_component_instance stream_instance = {0},tcp_instance = {0};
+    turbowasm_component_call stream_call = {0};
+    turbowasm_component_host_value result = {0};
+    turbowasm_host_wait wait = {0},unchanged = {0};
+    turbowasm_trap trap = TURBOWASM_TRAP_NONE;
+    size_t result_count = 0u;
+    assert(turbowasm_component_load_borrowed(&stream_component,
+        turbowasm_wasi02_fixture_stream_poll_block,
+        turbowasm_wasi02_fixture_stream_poll_block_size) == TURBOWASM_OK);
+    assert(turbowasm_component_load_borrowed(&tcp_component,
+        turbowasm_wasi02_fixture_socket_create_tcp,
+        turbowasm_wasi02_fixture_socket_create_tcp_size) == TURBOWASM_OK);
+    assert(turbowasm_wasi02_component_instance_create(&stream_instance,&stream_component,wasi02) == TURBOWASM_OK);
+    assert(turbowasm_component_call_create(&stream_call,&stream_instance,run_name(),NULL,0u) == TURBOWASM_OK);
+    assert(turbowasm_component_call_resume(&stream_call,NULL) == TURBOWASM_YIELDED);
+    assert(turbowasm_component_call_yield_reason_get(&stream_call) == TURBOWASM_YIELD_HOST_WAIT);
+    assert(turbowasm_component_call_pending_host_wait(&stream_call,&wait));
+    assert(wait.operation_token == (uintptr_t)0x404u && wait.generation != 0u);
+    assert(probe->stdin_calls == 1u && probe->subscribe_calls == 1u);
+    assert(probe->poll_ready_calls == 1u && probe->poll_arm_calls == 1u);
+    assert(probe->poll_drop_calls == 0u && probe->input_drop_calls == 0u);
+    const turbowasm_component_instance_public_impl *stream = stream_instance.impl;
+    const uint32_t live = stream->exec.resource_table.live_count;
+    assert(live >= 2u);
+
+    assert(turbowasm_wasi02_component_instance_create(&tcp_instance,&tcp_component,wasi02) == TURBOWASM_OK);
+    const turbowasm_component_instance_public_impl *tcp = tcp_instance.impl;
+    const turbowasm_component_type_view *a = stream->exec.type_view,*b = tcp->exec.type_view;
+    assert(a != NULL && b != NULL && a != b);
+    assert(a->host_bindings_sealed && b->host_bindings_sealed);
+    assert(a->binary.type_graph.view == a && b->binary.type_graph.view == b);
+    unsigned overlaps = 0u;
+    for(uint32_t i = 0u;i < a->identity_count;++i) {
+        const turbowasm_component_resource_identity *left = &a->identities[i];
+        for(uint32_t j = 0u;j < b->identity_count;++j) {
+            const turbowasm_component_resource_identity *right = &b->identities[j];
+            if(left->declaration == right->declaration && left->host_owner != NULL && right->host_owner != NULL) {
+                assert(left->host_owner != right->host_owner);
+                assert(left->host_kind != 0u && right->host_kind != 0u);
+                ++overlaps;
+            }
+        }
+    }
+    /* Assert the actual decoded collision rather than hard-code a numbering
+       convention. These two independent resource families overlap once. */
+    assert(overlaps == 1u);
+    assert(turbowasm_component_instance_invoke(&tcp_instance,run_name(),NULL,0u,
+        &result,1u,&result_count,&trap) == TURBOWASM_OK);
+    assert(trap == TURBOWASM_TRAP_NONE && result_count == 1u);
+    assert(result.kind == TURBOWASM_COMPONENT_HOST_U32 && result.as.u32 == 1u);
+    assert(tcp->exec.resource_table.live_count == 0u);
+    assert(probe->socket_tcp_create_calls == 1u && probe->socket_tcp_drop_calls == 1u);
+    assert(turbowasm_component_host_value_destroy(&result) == TURBOWASM_OK);
+    turbowasm_component_instance_destroy(&tcp_instance);
+    turbowasm_component_destroy(&tcp_component);
+    assert(turbowasm_wasi02_destroy(wasi02) == TURBOWASM_INVALID_ARGUMENT);
+
+    assert(stream->exec.resource_table.live_count == live);
+    assert(turbowasm_component_call_pending_host_wait(&stream_call,&unchanged));
+    assert(unchanged.operation_token == wait.operation_token && unchanged.generation == wait.generation);
+    assert(probe->poll_drop_calls == 0u && probe->input_drop_calls == 0u);
+    probe->poll_ready = true;
+    assert(turbowasm_component_call_complete_host_wait(&stream_call,wait,0) == TURBOWASM_OK);
+    assert(turbowasm_component_call_resume(&stream_call,NULL) == TURBOWASM_OK);
+    assert(turbowasm_component_call_result_count(&stream_call) == 1u);
+    assert(turbowasm_component_call_take_result(&stream_call,&result) == TURBOWASM_OK);
+    assert(result.kind == TURBOWASM_COMPONENT_HOST_U32 && result.as.u32 == 1u);
+    assert(stream->exec.resource_table.live_count == 0u);
+    assert(probe->stdin_calls == 1u && probe->subscribe_calls == 1u);
+    assert(probe->poll_ready_calls == 1u && probe->poll_arm_calls == 1u);
+    assert(probe->poll_drop_calls == 1u && probe->input_drop_calls == 1u);
+    assert(probe->socket_tcp_create_calls == 1u && probe->socket_tcp_drop_calls == 1u);
+    assert(turbowasm_component_host_value_destroy(&result) == TURBOWASM_OK);
+    turbowasm_component_call_destroy(&stream_call);
+    turbowasm_component_instance_destroy(&stream_instance);
+    turbowasm_component_destroy(&stream_component);
+    fprintf(stderr,"WASI02 shared context: %u overlapping nominal declaration; parked stream survived TCP create/drop and peer destruction\n",overlaps);
+}
+
 static void run_exit_fixture(
     turbowasm_wasi02 *wasi02) {
     turbowasm_component component = {0};
@@ -379,6 +476,7 @@ int main(void) {
 
     config.poll.context = &probe;
     config.poll.ready = poll_ready;
+    config.poll.arm = poll_arm;
     config.poll.drop = poll_drop;
     config.pollable_capacity = 8u;
 
@@ -424,22 +522,11 @@ int main(void) {
                TURBOWASM_COMPONENT_HOST_U32) == 1u);
     assert(run_integer_fixture(
                &wasi02,
-               "stream-poll-block",
-               turbowasm_wasi02_fixture_stream_poll_block,
-               turbowasm_wasi02_fixture_stream_poll_block_size,
-               TURBOWASM_COMPONENT_HOST_U32) == 1u);
-    assert(run_integer_fixture(
-               &wasi02,
                "socket-instance-network",
                turbowasm_wasi02_fixture_socket_instance_network,
                turbowasm_wasi02_fixture_socket_instance_network_size,
                TURBOWASM_COMPONENT_HOST_U32) == 1u);
-    assert(run_integer_fixture(
-               &wasi02,
-               "socket-create-tcp",
-               turbowasm_wasi02_fixture_socket_create_tcp,
-               turbowasm_wasi02_fixture_socket_create_tcp_size,
-               TURBOWASM_COMPONENT_HOST_U32) == 1u);
+    run_shared_resource_fixtures(&wasi02,&probe);
 
     assert(probe.clock_calls == 1u);
     assert(probe.random_calls == 1u);
@@ -449,6 +536,7 @@ int main(void) {
     assert(probe.stdin_calls == 1u);
     assert(probe.subscribe_calls == 1u);
     assert(probe.poll_ready_calls == 1u);
+    assert(probe.poll_arm_calls == 1u);
     assert(probe.poll_drop_calls == 1u);
     assert(probe.input_drop_calls == 1u);
 
