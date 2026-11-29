@@ -1027,3 +1027,38 @@ repair/replay a command. Keep AUTH/SELECT preparation host-only and
 restrict transport to a trusted deployment (the released Redis API
 exposes no TLS option). Actual Redis provider and server qualification
 remain separate gates.
+
+## 26. M4b private native Redis provider (#444)
+
+The provider links the released TurboDB::Redis target only in the private
+database adapter, never Runtime. One logical Redis handle owns one fixed
+TEDIS pool slot; all admitted handles of an instance share its bounded
+NativeIO runtime. The manager already serializes work per handle; distinct
+handles can progress independently through the same database owner. OPEN
+prepares the host ACL connection, WAIT borrows the native I/O waitable,
+CLOSE drains/destroys the pool. No hidden reconnect, command replay, new
+driver, executor or protocol parser. Initial transport is explicitly
+127.0.0.1 with host-only port and ACL credentials, DB 0; no TLS or remote
+network claim. Host supplies immutable unique tenant/application/instance
+identity. A shared bounded scratch key is six LE u32-counted fields:
+domain TWDBRED1, tenant, application, instance, alias name, logical key.
+This is injective for arbitrary counted bytes; no guest prefix, delimiter
+escaping, hash collision or raw command string. TEDIS copies argv on
+admission. Wrapper storage, native pool capacities and native byte
+budgets are explicit.
+
+The existing six command grants map directly to binary-safe TEDIS
+GET/SET/DEL/EXISTS/HGET/HSET. Each successful receipt contains one canonical
+counted value: GET/HGET NULL or BLOB (nil is distinct from empty bytes),
+SET TEXT OK, DEL/EXISTS/HSET I64 zero or one. Check fixed reply capacity
+before admission, bound native reply and buffer independently, preserve
+known read-only projection failure without claiming a write failed.
+Only terminal REPLIED plus checked stream destroy publishes success.
+NOT_SENT and known WRONG_TYPE/NO_AUTH errors establish no command effect;
+other errors conservatively produce UNKNOWN. Cancel before native send
+is no-effect; after native entry it is UNKNOWN unless a known reply is
+already obtained. Retire invalid or ambiguous pools before publishing
+the receipt; the logical handle remains for explicit close. Never repair
+a pool implicitly. Failed drain without a safe terminal proof fails fast;
+published CLOSE failure retains a blocked resource instead of retrying.
+No guest credentials or server error text. The existing Linux x64 job now provisions one disposable loopback Redis with a restricted ACL account and runs actual guest interpreter/MIR CTests for all six commands, wrong authentication/type, nil/empty/binary replies, independent alias/instance namespaces, capacity and explicit/shutdown close. No fake server or new job. Exact CI remains required; cancellation during native WAIT and ambiguous writes remain M4e.

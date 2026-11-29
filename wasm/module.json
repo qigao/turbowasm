@@ -3,6 +3,27 @@
     "tests"
   ],
   "targets": {
+    "turbowasm_database_redis": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "src/database_redis.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "src"
+        ],
+        "deps": [
+          "turbowasm_database_worker",
+          "turbowasm_database_core",
+          "turbowasm",
+          "turbodb_redis",
+          "saltsbase_core",
+          "cmeta_cflow"
+        ]
+      }
+    },
     "turbowasm_database_orm": {
       "kind": "static",
       "sources": {
