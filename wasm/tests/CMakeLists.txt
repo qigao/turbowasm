@@ -2598,6 +2598,39 @@ if(TURBOWASM_ENABLE_MIR_JIT)
   set_tests_properties(turbowasm_database_sqlite_mir_test PROPERTIES TIMEOUT 90)
 endif()
 
+# Compile the actual source SDK and ordinary C guest on Linux x64, then run
+# them through the existing native SQLite interpreter/MIR CTests. The other
+# profiles still qualify the existing pinned multi-result Core fixtures.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  set(db_guest_include -I "${PROJECT_SOURCE_DIR}/guest/include" -I "${PROJECT_SOURCE_DIR}/wasm/include")
+  set(db_guest_flags --target=wasm32-unknown-unknown -std=c11 -ffreestanding -fno-builtin -fno-lto -O2)
+  set(db_guest_imports "${CMAKE_CURRENT_BINARY_DIR}/database_imports.wasm.o")
+  set(db_guest_object "${CMAKE_CURRENT_BINARY_DIR}/database_c_guest.wasm.o")
+  set(db_guest_module "${CMAKE_CURRENT_BINARY_DIR}/database_c_guest.wasm")
+  add_custom_command(OUTPUT "${db_guest_imports}" "${db_guest_object}" "${db_guest_module}"
+    COMMAND "${CMAKE_C_COMPILER}" ${db_guest_flags} ${db_guest_include}
+      -mmultivalue -Xclang -target-abi -Xclang experimental-mv
+      -c "${PROJECT_SOURCE_DIR}/guest/src/database_imports.c" -o "${db_guest_imports}"
+    COMMAND "${CMAKE_C_COMPILER}" ${db_guest_flags} ${db_guest_include}
+      -c "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/database_c_guest.c" -o "${db_guest_object}"
+    COMMAND "${CMAKE_C_COMPILER}" --target=wasm32-unknown-unknown -nostdlib -fuse-ld=lld
+      -Wl,--no-entry,--export=qualify_database,--export=tw_db_guest_submit,--export=tw_db_guest_await,--export=tw_db_guest_read
+      -Wl,--initial-memory=131072,--max-memory=131072,-z,stack-size=32768
+      "${db_guest_imports}" "${db_guest_object}" -o "${db_guest_module}"
+    DEPENDS "${PROJECT_SOURCE_DIR}/guest/src/database_imports.c"
+      "${PROJECT_SOURCE_DIR}/guest/include/turbodb/db.h"
+      "${PROJECT_SOURCE_DIR}/wasm/include/database_types.h"
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/database_c_guest.c"
+    VERBATIM COMMAND_EXPAND_LISTS)
+  add_custom_target(turbowasm_database_c_guest_fixture DEPENDS "${db_guest_module}")
+  add_dependencies(turbowasm_database_sqlite_test turbowasm_database_c_guest_fixture)
+  target_compile_definitions(turbowasm_database_sqlite_test PRIVATE TW_DB_C_GUEST_PATH="${db_guest_module}")
+  if(TURBOWASM_ENABLE_MIR_JIT)
+    add_dependencies(turbowasm_database_sqlite_mir_test turbowasm_database_c_guest_fixture)
+    target_compile_definitions(turbowasm_database_sqlite_mir_test PRIVATE TW_DB_C_GUEST_PATH="${db_guest_module}")
+  endif()
+endif()
+
 # The MySQL fixture is a real TLS database integration test. Its service is
 # provisioned explicitly by the Linux x64 native workflow, never probed/skipped.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")

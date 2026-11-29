@@ -22,6 +22,7 @@ set(TurboWasm_HAS_METALLIC_THREADS @TURBOWASM_BUILD_METALLIC_THREADS@)
 if(TurboWasm_HAS_METALLIC_GUEST_SDK)
   set_and_check(TurboWasm_GUEST_SDK_DIR "${_turbowasm_package_prefix}/share/turbowasm/guest")
 endif()
+set_and_check(TurboWasm_DATABASE_GUEST_SDK_DIR "${_turbowasm_package_prefix}/@CMAKE_INSTALL_DATADIR@/turbowasm/database-guest")
 unset(_turbowasm_package_prefix)
 
 check_required_components(TurboWasm)
