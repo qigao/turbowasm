@@ -104,8 +104,8 @@ bool turbowasm_component_import_type_child_get(const turbowasm_component_type_gr
 /* can_bind must match the full interface/function and typed signature, be
  * stable and side-effect-free, and may be called again during invocation.
  * invoke receives canonical checked values; use the accessors below. No result
- * is represented by NULL. Only resource-free synchronous signatures are
- * admitted in this API slice. A callback may use the existing host_call wait
+ * is represented by NULL. Synchronous value signatures and the resource
+ * subset below are supported. A callback may use the existing host_call wait
  * contract on a resumable invocation; a naked YIELDED return is not a wait. */
 typedef bool (*turbowasm_component_import_can_bind_fn)(
     void *context,
@@ -126,10 +126,31 @@ typedef turbowasm_status (*turbowasm_component_import_invoke_fn)(
     turbowasm_component_value *out_result,
     turbowasm_trap *trap);
 
+/* Return a nonzero provider-local kind for the exact imported interface and
+ * resource name, zero for unclaimed. Called during linking, without allocating
+ * a provider resource. One declaration and one owner/kind per execution.
+ * check verifies a live generation and kind without transferring ownership.
+ * drop consumes the handle even when it reports a destructor error. */
+typedef uint32_t (*turbowasm_component_import_resource_kind_fn)(void *context,
+    turbowasm_component_name interface_name,turbowasm_component_name resource_name);
+typedef turbowasm_status (*turbowasm_component_import_resource_check_fn)(void *context,
+    uint32_t kind,uint32_t handle);
+typedef turbowasm_status (*turbowasm_component_import_resource_destroy_fn)(void *context,
+    uint32_t kind,uint32_t handle);
+
 typedef struct turbowasm_component_host_imports {
     void *context;
     turbowasm_component_import_can_bind_fn can_bind;
     turbowasm_component_import_invoke_fn invoke;
+    /* All three resource callbacks or none. Provider handles are opaque i32
+     * tokens with generation checking; never raw native pointers.
+     * First resource slice: top-level borrow parameters; direct own or
+     * result<own, resource-free-error> results. Other values remain typed.
+     * Own parameters, nested borrow/own aggregates and endpoints are not
+     * admitted here. Each resource leaf must belong to this provider. */
+    turbowasm_component_import_resource_kind_fn resource_kind;
+    turbowasm_component_import_resource_check_fn resource_check;
+    turbowasm_component_import_resource_destroy_fn resource_drop;
 } turbowasm_component_host_imports;
 
 /* Descriptors are copied; callback contexts and borrowed Component bytes must
@@ -161,11 +182,33 @@ bool turbowasm_component_import_variant_get(const turbowasm_component_value *val
 
 /* Copy one resource-free public value tree into the empty canonical result
  * using the active Runtime allocator and validate against the actual function
- * result type. Input storage can be stack-local and is not consumed. Failure
- * leaves the canonical result empty. Return the status directly from invoke. */
+ * result type (including a resource-free error arm of result<own,E>).
+ * Input storage can be stack-local and is not consumed. Failure leaves the
+ * canonical result empty. Return the status directly from invoke. */
 turbowasm_status turbowasm_component_import_result_set(const turbowasm_component_type_graph *graph,
     turbowasm_component_type_id function_type,turbowasm_component_value *out,
     const turbowasm_component_host_value *value);
+
+/* Query the bound provider-local kind of an own/borrow type (zero if not
+ * owned by provider_context). Valid only in the current callback graph. */
+uint32_t turbowasm_component_import_resource_type_kind(
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_ref ref,
+    const void *provider_context);
+
+/* Read a checked borrow without transferring its owner. The token is valid
+ * only for the admitted call; never retain it beyond that borrow. */
+turbowasm_status turbowasm_component_import_borrow_get(
+    const turbowasm_component_type_graph *graph,const turbowasm_component_value *value,
+    const void *provider_context,uint32_t kind,uint32_t *out_handle);
+
+/* Publish a fresh unique provider-owned handle as own<T> or the ok arm of
+ * result<own<T>,E>. Success transfers the destructor obligation to Runtime;
+ * failure leaves it with the provider. Canonical publication failure rolls
+ * back and drops once. A successful setter forbids further access by the
+ * provider. The host must not return an already transferred token. */
+turbowasm_status turbowasm_component_import_result_own(
+    const turbowasm_component_type_graph *graph,turbowasm_component_type_id function_type,
+    turbowasm_component_value *out,const void *provider_context,uint32_t kind,uint32_t handle);
 
 #ifdef __cplusplus
 }

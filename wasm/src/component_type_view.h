@@ -19,6 +19,7 @@ typedef struct turbowasm_component_type_view {
     turbowasm_component_binary binary;
     turbowasm_component_resource_identity *identities;
     uint32_t identity_count;
+    struct turbowasm_component_exec *exec;
     bool host_bindings_sealed;
 } turbowasm_component_type_view;
 
