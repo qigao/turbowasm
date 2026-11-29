@@ -11,13 +11,13 @@ typedef struct resource_slot {
     enum slot_state state;
     tw_db_kind kind;
     size_t alias, parent, children;
-    bool active;
+    bool active,relinquished;
     uintptr_t native;
 } resource_slot;
 
 typedef struct operation_slot {
     uint64_t token, dispatch_token;
-    bool discarding;
+    bool discarding,relinquished;
     tw_db_operation_state state;
     tw_db_request request;
     size_t owner, produced, request_size;
@@ -149,9 +149,9 @@ static uint8_t *result_bytes(manager_impl *p,size_t i) {
     return p->results+i*p->capacity.result_bytes;
 }
 
-tw_db_status tw_db_manager_submit(tw_db_manager *manager,
+static tw_db_status manager_submit(tw_db_manager *manager,
     uint64_t owner,uint32_t opcode,const uint8_t *bytes,size_t size,
-    uint64_t *out_operation) {
+    uint64_t *out_operation,bool cleanup) {
     manager_impl *p=manager->impl;
     if (p->stopped && opcode!=TW_DB_CLOSE) return TW_DB_WRONG_STATE;
     if (size>p->policy.policy.limits.request_bytes) return TW_DB_LIMIT;
@@ -162,6 +162,7 @@ tw_db_status tw_db_manager_submit(tw_db_manager *manager,
         ri=find_resource(p,owner);
         if (ri==NO_SLOT) return TW_DB_INVALID_HANDLE;
         const resource_slot *r=&p->resources[ri];
+        if (r->relinquished&&!cleanup) return TW_DB_INVALID_HANDLE;
         if (r->active||r->children) return TW_DB_BUSY;
         if (r->state==SLOT_QUARANTINED&&opcode!=TW_DB_CLOSE)
             return TW_DB_WRONG_STATE;
@@ -195,6 +196,11 @@ tw_db_status tw_db_manager_submit(tw_db_manager *manager,
     }
     *out_operation=o->token;
     return TW_DB_OK;
+}
+
+tw_db_status tw_db_manager_submit(tw_db_manager *manager,
+    uint64_t owner,uint32_t opcode,const uint8_t *bytes,size_t size,uint64_t *out_operation) {
+    return manager_submit(manager,owner,opcode,bytes,size,out_operation,false);
 }
 
 tw_db_status tw_db_manager_start(tw_db_manager *manager,uint64_t operation,tw_db_work *out) {
@@ -361,7 +367,7 @@ tw_db_status tw_db_manager_take(tw_db_manager *manager,uint64_t operation,
     operation_slot *o;
     tw_db_status s=held_resource(p,operation,&o);
     if(s!=TW_DB_OK) return s;
-    if(o->discarding) return TW_DB_WRONG_STATE;
+    if(o->discarding||o->relinquished) return TW_DB_WRONG_STATE;
     resource_slot *r=&p->resources[o->produced];
     r->state=SLOT_LIVE;
     *out_resource=r->token;
@@ -440,11 +446,30 @@ tw_db_status tw_db_manager_request_drop(tw_db_manager *manager,
     return s==TW_DB_OK?TW_DB_PENDING:s;
 }
 
-tw_db_status tw_db_manager_shutdown_next(tw_db_manager *manager,tw_db_shutdown_action *out) {
+tw_db_status tw_db_manager_relinquish_resource(tw_db_manager *manager,uint64_t token,tw_db_kind kind) {
     manager_impl *p=manager->impl;
-    if(!p->stopped) return TW_DB_WRONG_STATE;
+    size_t i=find_resource(p,token);
+    if(i==NO_SLOT||p->resources[i].kind!=kind||p->resources[i].relinquished)
+        return TW_DB_INVALID_HANDLE;
+    p->resources[i].relinquished=true;
+    return TW_DB_OK;
+}
+
+tw_db_status tw_db_manager_relinquish_operation(tw_db_manager *manager,uint64_t token) {
+    manager_impl *p=manager->impl;
+    size_t i=find_operation(p,token);
+    if(i==NO_SLOT||p->operations[i].relinquished)return TW_DB_INVALID_HANDLE;
+    p->operations[i].relinquished=true;
+    return TW_DB_OK;
+}
+
+/* One cleanup engine for destructor relinquishment and final shutdown.
+   During ordinary execution only relinquished obligations are selected;
+   shutdown selects all remaining obligations after guest detach. */
+static tw_db_status manager_cleanup_next(tw_db_manager *manager,tw_db_shutdown_action *out,bool shutdown) {
+    manager_impl *p=manager->impl;
     tw_db_shutdown_action a={0};
-    /* A close initiated by shutdown is never replayed, even if it failed
+    /* A close initiated by cleanup is never replayed, even if it failed
        without effect. Keep its receipt and owner available to host policy. */
     if(p->shutdown_close) {
         a.operation=p->shutdown_close;
@@ -466,8 +491,11 @@ tw_db_status tw_db_manager_shutdown_next(tw_db_manager *manager,tw_db_shutdown_a
     bool pending=false;
     for(size_t i=0;i<p->capacity.operations;++i) {
         operation_slot *o=&p->operations[i];
-        if(!o->token||o->state==TW_DB_TERMINAL) continue;
-        if(o->discarding||o->state==TW_DB_CANCEL_REQUESTED) {pending=true;continue;}
+        if(!o->token||(!shutdown&&!o->relinquished)||o->state==TW_DB_TERMINAL) continue;
+        if(o->discarding||o->state==TW_DB_CANCEL_REQUESTED||
+            (!shutdown&&o->request.opcode==TW_DB_CLOSE&&o->state==TW_DB_RUNNING)) {
+            pending=true;continue;
+        }
         a.operation=o->token;
         bool notify=false;
         tw_db_status s=tw_db_manager_cancel(manager,a.operation,&notify);
@@ -490,7 +518,7 @@ tw_db_status tw_db_manager_shutdown_next(tw_db_manager *manager,tw_db_shutdown_a
        retain their parent until their separate native close has drained. */
     for(size_t i=0;i<p->capacity.operations;++i) {
         operation_slot *o=&p->operations[i];
-        if(!o->token) continue;
+        if(!o->token||(!shutdown&&!o->relinquished)) continue;
         a.operation=o->token;
         a.receipt=o->receipt;
         if(o->produced!=NO_SLOT) {
@@ -511,11 +539,12 @@ tw_db_status tw_db_manager_shutdown_next(tw_db_manager *manager,tw_db_shutdown_a
     bool remaining=false;
     for(size_t i=0;i<p->resource_count;++i) {
         resource_slot *r=&p->resources[i];
-        if(r->state==SLOT_FREE) continue;
+        if(r->state==SLOT_FREE||(!shutdown&&!r->relinquished)) continue;
         remaining=true;
         if((r->state!=SLOT_LIVE&&r->state!=SLOT_QUARANTINED)||r->children||r->active)
             continue;
-        tw_db_status s=tw_db_manager_submit(manager,r->token,TW_DB_CLOSE,NULL,0,&a.operation);
+        if(!shutdown&&free_operation(p)==NO_SLOT)continue;
+        tw_db_status s=manager_submit(manager,r->token,TW_DB_CLOSE,NULL,0,&a.operation,true);
         if(s!=TW_DB_OK) return s;
         p->shutdown_close=a.operation;
         p->shutdown_resource=r->token;
@@ -523,8 +552,21 @@ tw_db_status tw_db_manager_shutdown_next(tw_db_manager *manager,tw_db_shutdown_a
         if(s!=TW_DB_OK) return s;
         a.kind=TW_DB_SHUTDOWN_DISPATCH;*out=a;return TW_DB_OK;
     }
-    if(remaining) return TW_DB_WRONG_STATE; /* impossible owner graph */
-    a.kind=TW_DB_SHUTDOWN_DONE;*out=a;return TW_DB_OK;
+    if(remaining&&shutdown)return TW_DB_WRONG_STATE; /* impossible owner graph */
+    a.kind=remaining?TW_DB_SHUTDOWN_PINNED:TW_DB_SHUTDOWN_DONE;
+    *out=a;return TW_DB_OK;
+}
+
+tw_db_status tw_db_manager_cleanup_next(tw_db_manager *manager,tw_db_shutdown_action *out) {
+    manager_impl *p=manager->impl;
+    if(p->stopped)return TW_DB_WRONG_STATE;
+    return manager_cleanup_next(manager,out,false);
+}
+
+tw_db_status tw_db_manager_shutdown_next(tw_db_manager *manager,tw_db_shutdown_action *out) {
+    manager_impl *p=manager->impl;
+    if(!p->stopped)return TW_DB_WRONG_STATE;
+    return manager_cleanup_next(manager,out,true);
 }
 
 tw_db_status tw_db_manager_confirm_shutdown_close(tw_db_manager *manager,uint64_t operation) {

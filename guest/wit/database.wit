@@ -1,0 +1,124 @@
+package turbodb:database@0.1.0;
+
+// Application-defined capability, not a standardized WASI interface.
+// All names select host-owned aliases and statement templates.
+interface resources {
+    enum status {
+        invalid-request,
+        denied,
+        invalid-handle,
+        limit,
+        unsupported,
+        pending,
+        wrong-state,
+        busy,
+        out-of-memory,
+    }
+    enum outcome {
+        success,
+        failed-no-effect,
+        cancelled-no-effect,
+        unknown,
+    }
+    variant db-error {
+        admission(status),
+        execution(outcome),
+    }
+    enum operation-state {
+        admitted,
+        running,
+        cancel-requested,
+        terminal,
+    }
+    variant value {
+        null,
+        boolean(bool),
+        signed(s64),
+        unsigned(u64),
+        floating(f64),
+        text(string),
+        blob(list<u8>),
+    }
+    enum isolation {
+        default,
+        read-uncommitted,
+        read-committed,
+        repeatable-read,
+        serializable,
+    }
+    enum redis-command {
+        get,
+        set,
+        del,
+        exists,
+        hget,
+        hset,
+    }
+    record query-metadata {
+        column-count: u32,
+        column-names: option<list<string>>,
+        row-count: u64,
+    }
+    record row-page {
+        rows: list<list<value>>,
+        eof: bool,
+    }
+    record receipt {
+        outcome: outcome,
+        byte-count: u64,
+    }
+
+    // Each accepted operation owns a bounded immutable terminal receipt.
+    // Await may park via the host-wait protocol. No provider is replayed.
+    // Dropping an operation relinquishes it and requests owner-side drain.
+    resource operation {
+        poll: func() -> result<operation-state, status>;
+        await: func() -> result<operation-state, status>;
+        cancel: func() -> result<_, status>;
+        receipt: func() -> result<receipt, status>;
+        // Only the matching successful opcode may expose these typed results.
+        affected-rows: func() -> result<u64, db-error>;
+        metadata: func() -> result<query-metadata, db-error>;
+        page: func() -> result<row-page, db-error>;
+        redis-value: func() -> result<value, db-error>;
+        // One successful take transfers the reserved native owner exactly once.
+        take-sql: func() -> result<sql-connection, db-error>;
+        take-redis: func() -> result<redis-connection, db-error>;
+        take-transaction: func() -> result<transaction, db-error>;
+        take-cursor: func() -> result<cursor, db-error>;
+    }
+    resource sql-connection {
+        begin: func(level: isolation) -> result<operation, status>;
+        execute: func(statement: string, parameters: list<value>) -> result<operation, status>;
+        query: func(statement: string, parameters: list<value>) -> result<operation, status>;
+        close: func() -> result<operation, status>;
+    }
+    resource transaction {
+        execute: func(statement: string, parameters: list<value>) -> result<operation, status>;
+        query: func(statement: string, parameters: list<value>) -> result<operation, status>;
+        commit: func() -> result<operation, status>;
+        rollback: func() -> result<operation, status>;
+        close: func() -> result<operation, status>;
+    }
+    resource cursor {
+        fetch: func(max-rows: u32) -> result<operation, status>;
+        close: func() -> result<operation, status>;
+    }
+    resource redis-connection {
+        command: func(command: redis-command, arguments: list<list<u8>>) -> result<operation, status>;
+        close: func() -> result<operation, status>;
+    }
+}
+interface sql {
+    use resources.{operation, status};
+    open: func(alias: string) -> result<operation, status>;
+}
+interface redis {
+    use resources.{operation, status};
+    open: func(alias: string) -> result<operation, status>;
+}
+world database-client {
+    import resources;
+    import sql;
+    import redis;
+}
