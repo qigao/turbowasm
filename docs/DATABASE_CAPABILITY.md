@@ -956,3 +956,34 @@ The existing worker, SQLite and real MySQL interpreter/MIR tests now use
 the one provider lifecycle and count each logical query at START, not
 each continuation. Actual independent guest overlap and cancellation
 during a dispatched WAIT still require the separate M3c.5d server oracle.
+
+## 24. M3c.5d concurrent guest QUERY and dispatched cancellation (#443)
+
+Extend both existing MySQL TLS interpreter/MIR CTests, not the CI matrix.
+Use two independent connections to the existing restricted SELECT-only
+account; it can observe its own server sessions without PROCESS privilege.
+Reserve two cursors in the existing fixture. Submit the marked delayed
+SELECT on one connection (20 s server delay, unchanged 4 s native timeout).
+On the other connection, issue the host-installed read-only observation
+template returning the known data row only if the first statement appears
+in MySQL PROCESSLIST in User sleep. Bound the observation loop to two
+seconds. Require the real fast QUERY receipt, exact metadata and FETCH
+bytes (including blob and NULL), while the original operation remains
+RUNNING with no mailbox completion. Same-connection QUERY/CLOSE must be
+BUSY during admission. No provider gates, injected receipts, privileged
+server account or timing-only inference.
+
+Cancel the dispatched slow operation before its configured timeout, twice
+through the same guest cancel API. Require exactly one drained UNKNOWN
+receipt, no transferable snapshot and a quarantined connection permitting
+only checked CLOSE. Reopen explicitly; the fast observer snapshot remains
+live, so successful QUERY/FETCH on the reopened connection proves both the
+manager reservation and native cursor credit were reclaimed. Fetch the
+observer's EOF, close and reuse its connection. Require no duplicate
+completion and restore the writer connection for the unchanged timeout,
+COMMIT-loss and persistence cases. The observation SQL is confined to
+this disposable fixture's trusted templates; no production policy or
+provider change, added test executable, permission, workflow or timeout
+adjustment. Existing native close may block the database owner during
+drain; this test proves overlap during native WAIT, not uninterrupted
+progress through arbitrary synchronous commands or close.
