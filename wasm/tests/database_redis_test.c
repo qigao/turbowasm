@@ -1,5 +1,8 @@
 #include "database_native.h"
 #include "database_guest_test.h"
+#ifdef TW_DB_TEST_COMPONENT
+#include "fixtures/database_component_redis.h"
+#endif
 #include <orm.h>
 #include <orm_runtime.h>
 #include "database_fault_test.h"
@@ -1000,6 +1003,19 @@ int main(void) {
     tw_db_native_config guest_composition=triple.composition;
     guest_composition.redis=&guest_redis;
     qualify_c_guest(&policy,&triple_capacity,&guest_composition,"qualify_mixed_database",28);
+#ifdef TW_DB_TEST_COMPONENT
+    /* Reuse the actual ACL accounts and endpoints; a separate immutable
+       namespace is owned only by this Component. The guest removes all
+       keys it creates, including the hash. */
+    static const uint8_t component_identity[]="instance-component";
+    tw_db_redis_config component_redis=triple.config;
+    component_redis.instance=(tw_db_bytes){component_identity,sizeof component_identity-1u};
+    tw_db_native_config component_composition=triple.composition;
+    component_composition.redis=&component_redis;
+    qualify_component_guest(&policy,&capacity,&component_composition,database_component_redis_bytes,
+        sizeof database_component_redis_bytes,"run",DATABASE_COMPONENT_REDIS_WAITS,
+        DATABASE_COMPONENT_REDIS_FAILED,DATABASE_COMPONENT_REDIS_RUN_CORE_INDEX);
+#endif
     mixed_storage(driver,filename,false);
     assert(remove(filename)==0);
     fprintf(stderr,"Redis " ENGINE ": binary/nil/empty, six commands, wrong type, namespace isolation, ACL denial, capacity and drain passed\n");
