@@ -430,11 +430,11 @@ static void qualify_mixed(fixture *f,uint64_t redis) {
 
 int main(void) {
     char driver[4096],filename[4096],cwd[4096];
-    int n=snprintf(driver,sizeof driver,"%s/lib/turbodb/drivers/turbodb_driver_sqlite.so",required("TURBODB_ROOT"));
-    assert(n>0&&(size_t)n<sizeof driver);
+    int path_length=snprintf(driver,sizeof driver,"%s/lib/turbodb/drivers/turbodb_driver_sqlite.so",required("TURBODB_ROOT"));
+    assert(path_length>0&&(size_t)path_length<sizeof driver);
     assert(getcwd(cwd,sizeof cwd));
-    n=snprintf(filename,sizeof filename,"%s/turbowasm-mixed-" ENGINE "-%ld.sqlite",cwd,(long)getpid());
-    assert(n>0&&(size_t)n<sizeof filename);
+    path_length=snprintf(filename,sizeof filename,"%s/turbowasm-mixed-" ENGINE "-%ld.sqlite",cwd,(long)getpid());
+    assert(path_length>0&&(size_t)path_length<sizeof filename);
     mixed_storage(driver,filename,true);
     fixture a={0},b={0};
     init(&a,"instance-a",driver,filename);init(&b,"instance-b",driver,filename);
