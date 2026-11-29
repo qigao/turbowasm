@@ -1,11 +1,15 @@
 #ifndef TURBOWASM_DATABASE_WIRE_H
 #define TURBOWASM_DATABASE_WIRE_H
 
-/* Private M1 admission core. Not an installed ABI or database provider. */
+/* Provider-neutral Core database wire and host admission contract. */
 #include <link.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 typedef enum tw_db_opcode {
     TW_DB_OPEN_SQL = 1, TW_DB_OPEN_REDIS = 2, TW_DB_BEGIN = 3,
@@ -138,5 +142,9 @@ turbowasm_status tw_db_admit_guest(const tw_db_policy *policy,
     tw_db_owner owner, uint32_t opcode, uint64_t address, uint64_t length,
     uint8_t *scratch, size_t scratch_capacity, tw_db_request *out,
     tw_db_status *status, turbowasm_trap *trap);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

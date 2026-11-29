@@ -1368,3 +1368,11 @@ binaries and generated MIR machine code are not fully instrumented;
 this qualifies the compiled TurboWasm host and adapters, not full
 upstream sanitizer coverage. TSan is not a release gate. No new CI
 result is claimed until both real mixed runs and formal tests pass.
+
+## 37. M6a provider-neutral Core database SDK boundary (#446)
+
+M5d #475 merged at `d47533b38a1e1c7a4afbbae0cc8efeab80e50bc7` after exact HEAD `9b4c0087f3184e890efc88c90f4f77ec74c85073`: Native CI #982 8/8, Spec #573 13/13, Linux formal CTests 249/249, ASan/UBSan 10/10, real MySQL interpreter/MIR 2/2, mixed Redis/SQLite/MySQL release and ASan/UBSan 2/2 each. M5 #445 completed; upstream SDK binaries and generated MIR machine code are not fully instrumented, Android is build-only.
+
+Promote the existing provider-neutral static library as the exported `TurboWasm::Database` target. Move the single canonical host wire, lifecycle and bridge headers into the existing public include directory; no duplicate header or wrapper, no new guest import, no ABI-number change. CMake links the database library to Runtime, never the reverse. Existing real database CTests use the same formal target; the interpreter admission and bridge tests no longer receive the private source include directory. Policy-copy internals, native worker and concrete TurboDB provider remain private in this slice. The installed host target has no transitive TurboDB dependency. Host-only manager/bridge functions are trusted embedding APIs, not guest imports. Do not install a second implementation or add an installed consumer/probe CI.
+
+M6a is not a released SDK or a Component database implementation. Native provider packaging and guest-side C bindings still need qualification; the actual multi-result Core import ABI cannot be replaced by ordinary C aggregate-return lowering. Component nominal resource binding remains a blocker tracked by #404 (simultaneously live heterogeneous type graphs), and public typed host registration must be qualified before WIT projection. Require fresh exact-head native CI and the ordinary release SDK staging operation.

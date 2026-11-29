@@ -97,15 +97,19 @@ if(UNIX)
   target_link_libraries(turbowasm PRIVATE m)
 endif()
 
-# M1 database admission is internal until the operation/resource ABI is complete.
+# Provider-neutral Core database capability; no native database dependency.
 add_library(turbowasm_database_core STATIC
   wasm/src/database_wire.c
   wasm/src/database_policy.c
   wasm/src/database_lifecycle.c
   wasm/src/database_bridge.c)
-target_compile_features(turbowasm_database_core PRIVATE c_std_11)
+add_library(TurboWasm::Database ALIAS turbowasm_database_core)
+set_target_properties(turbowasm_database_core PROPERTIES
+  EXPORT_NAME Database
+  POSITION_INDEPENDENT_CODE ON)
+target_compile_features(turbowasm_database_core PUBLIC c_std_11)
 target_include_directories(turbowasm_database_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
-target_link_libraries(turbowasm_database_core PRIVATE TurboWasm::Runtime)
+target_link_libraries(turbowasm_database_core PUBLIC TurboWasm::Runtime)
 if(MSVC)
   target_compile_options(turbowasm_database_core PRIVATE /W4)
 else()
@@ -116,7 +120,7 @@ endif()
 add_library(turbowasm_database_worker STATIC wasm/src/database_worker.c)
 target_compile_features(turbowasm_database_worker PRIVATE c_std_11)
 target_include_directories(turbowasm_database_worker PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
-target_link_libraries(turbowasm_database_worker PRIVATE turbowasm_database_core TurboWasm::Runtime CMeta::CFlow Salts::Core)
+target_link_libraries(turbowasm_database_worker PRIVATE TurboWasm::Database TurboWasm::Runtime CMeta::CFlow Salts::Core)
 if(MSVC)
   target_compile_options(turbowasm_database_worker PRIVATE /W4)
 else()
@@ -131,7 +135,7 @@ add_library(turbowasm_database_native STATIC
   wasm/src/database_redis.c)
 target_compile_features(turbowasm_database_native PRIVATE c_std_11)
 target_include_directories(turbowasm_database_native PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm/src")
-target_link_libraries(turbowasm_database_native PRIVATE turbowasm_database_worker turbowasm_database_core TurboWasm::Runtime Orm::C TurboDB::Redis CMeta::CFlow Salts::Core)
+target_link_libraries(turbowasm_database_native PRIVATE turbowasm_database_worker TurboWasm::Database TurboWasm::Runtime Orm::C TurboDB::Redis CMeta::CFlow Salts::Core)
 if(MSVC)
   target_compile_options(turbowasm_database_native PRIVATE /W4)
 else()
@@ -728,7 +732,7 @@ if(TURBOWASM_BUILD_CONFORMANCE_RUNNER)
 endif()
 
 install(
-  TARGETS turbowasm
+  TARGETS turbowasm turbowasm_database_core
   EXPORT TurboWasmTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}

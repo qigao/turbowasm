@@ -3,7 +3,11 @@
 #include "database_lifecycle.h"
 #include <execution.h>
 
-/* Private owner-affine composition. Not an installed SDK. One capability
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Host-only owner-affine composition. One capability
  * per guest, one resumable execution at a time. All entry points and provider
  * callbacks run on the same host owner; workers post bounded completions to it.
  * No callback may reenter guest execution. */
@@ -55,4 +59,8 @@ tw_db_manager *tw_db_bridge_cleanup_manager(tw_db_bridge *bridge);
  * No retry or provider callback on DONE/RETIRED/BLOCKED. */
 tw_db_status tw_db_bridge_shutdown_step(tw_db_bridge *bridge,tw_db_shutdown_action *out);
 tw_db_status tw_db_bridge_destroy(tw_db_bridge *bridge);
+#ifdef __cplusplus
+}
+#endif
+
 #endif
