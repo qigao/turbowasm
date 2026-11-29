@@ -7,6 +7,15 @@ find_dependency(CMeta CONFIG REQUIRED PATHS "$ENV{CMETA_ROOT}" NO_DEFAULT_PATH N
 find_dependency(SaltsCNet CONFIG REQUIRED PATHS "$ENV{SALTSCORE_ROOT}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 
 include("${CMAKE_CURRENT_LIST_DIR}/TurboWasmTargets.cmake")
+set(TurboWasm_Database_FOUND TRUE)
+set(TurboWasm_DatabaseWorker_FOUND TRUE)
+
+# Load database driver dependencies only for the explicitly requested native component.
+if("DatabaseNative" IN_LIST TurboWasm_FIND_COMPONENTS)
+  find_dependency(TurboDB CONFIG PATHS "$ENV{TURBODB_ROOT}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+  include("${CMAKE_CURRENT_LIST_DIR}/TurboWasmDatabaseNativeTargets.cmake")
+  set(TurboWasm_DatabaseNative_FOUND TRUE)
+endif()
 
 set(TurboWasm_HAS_METALLIC_GUEST_SDK @TURBOWASM_BUILD_METALLIC_GUESTS@)
 set(TurboWasm_HAS_METALLIC_THREADS @TURBOWASM_BUILD_METALLIC_THREADS@)
