@@ -92,6 +92,8 @@ typedef struct fixture {
     tw_db_orm_config mysql_config;
     tw_db_native_config composition;
     unsigned starts;
+    unsigned cancel_notifications;
+    tw_db_dispatch worker_dispatch;
     uint64_t last_deadline,last_finished;
     bool last_interrupted,last_mysql_interrupted;
 } fixture;
@@ -116,6 +118,19 @@ static tw_db_worker_step step(void *context,const tw_db_worker_call *call,
         out.kind==TW_DB_WORKER_DONE)
         f->last_mysql_interrupted=call->interrupted(call->interrupt_context);
     return out;
+}
+
+/* Observe the actual bridge-to-worker cancellation notification. The
+   wrapper is test-only: delegate the same work and cancellation unchanged. */
+static void dispatch_start(void *context,tw_db_bridge *bridge,const tw_db_work *work) {
+    fixture *f=context;
+    f->worker_dispatch.start(f->worker_dispatch.context,bridge,work);
+}
+
+static void dispatch_cancel(void *context,tw_db_bridge *bridge,uint64_t operation) {
+    fixture *f=context;
+    ++f->cancel_notifications;
+    f->worker_dispatch.cancel(f->worker_dispatch.context,bridge,operation);
 }
 
 static void init(fixture *f,const char *instance_name,const char *driver,const char *filename,
@@ -195,8 +210,8 @@ static void init(fixture *f,const char *instance_name,const char *driver,const c
        bounded drain of two independent transports. */
     const tw_db_worker_config wc={4,128,16384,
         triple?UINT64_C(12000000000):UINT64_C(5000000000),step,f};
-    tw_db_dispatch dispatch={0};
-    assert(tw_db_worker_init(&f->worker,&f->bridge,&wc,&dispatch)==TW_DB_OK);
+    assert(tw_db_worker_init(&f->worker,&f->bridge,&wc,&f->worker_dispatch)==TW_DB_OK);
+    const tw_db_dispatch dispatch={f,dispatch_start,dispatch_cancel};
     assert(tw_db_bridge_init(&f->bridge,&policy,
         triple?&triple_capacity:&capacity,&dispatch)==TW_DB_OK);
     assert(turbowasm_module_load_borrowed(&f->module,database_bridge_bytes,
@@ -362,14 +377,88 @@ static void qualify_fault(fixture *f,uint64_t direct,fault_end end) {
         end==FAULT_DEADLINE?"reply/deadline":committed?"reply/cancel":"request/disconnect");
 }
 
-static void destroy(fixture *f,const pending_fault *pending) {
+/* Link an unbound peer to the first instance's actual capability. Tokens
+   can coincide numerically between different managers; the trust boundary
+   is the caller identity checked before lookup or guest-memory access. */
+static void hostile_peer(fixture *f,turbowasm_instance *peer,uint64_t handle,uint64_t operation) {
+    const unsigned before=f->starts,cancels=f->cancel_notifications;
+    uint8_t bytes[256];size_t n=request(bytes,sizeof bytes,TW_DB_GET,&key,1);
+    assert(submit(peer,TW_DB_REDIS_COMMAND,handle,bytes,n,TW_DB_DENIED)==0);
+    assert(submit(peer,TW_DB_OPEN_REDIS,0,fault_alias,sizeof fault_alias,TW_DB_DENIED)==0);
+    /* Invalid addresses on a foreign caller must be rejected before memory
+       access, not converted into an out-of-bounds trap or a native effect. */
+    turbowasm_value bad[]={i32(TW_DB_REDIS_COMMAND),i64(handle),i64(UINT64_MAX),i64(8)},r[3];
+    call(peer,SUBMIT,bad,4,r,2);
+    assert(r[0].as.i32==TW_DB_DENIED&&!r[1].as.i64);
+    turbowasm_value a=i64(operation);
+    call(peer,POLL,&a,1,r,2);assert(r[0].as.i32==TW_DB_DENIED&&!r[1].as.i32);
+    call(peer,AWAIT,&a,1,r,2);assert(r[0].as.i32==TW_DB_DENIED&&!r[1].as.i32);
+    call(peer,RECEIPT,&a,1,r,3);
+    assert(r[0].as.i32==TW_DB_DENIED&&!r[1].as.i32&&!r[2].as.i64);
+    turbowasm_value read[]={a,i64(0),i64(UINT64_MAX),i64(4)};
+    call(peer,READ,read,4,r,2);assert(r[0].as.i32==TW_DB_DENIED&&!r[1].as.i64);
+    call(peer,TAKE,&a,1,r,2);assert(r[0].as.i32==TW_DB_DENIED&&!r[1].as.i64);
+    single(peer,CANCEL,operation,TW_DB_DENIED);single(peer,DROP,operation,TW_DB_DENIED);
+    assert(f->starts==before&&f->cancel_notifications==cancels);
+}
+
+static void destroy(fixture *f,const pending_fault *pending,fixture *independent,uint64_t independent_handle) {
 #ifdef TW_DB_TEST_MIR
     turbowasm_instance_impl *p=f->instance.impl;
     assert(p->jit_functions[SUBMIT].state==TURBOWASM_JIT_COMPILED);
     assert(p->jit_functions[AWAIT].state==TURBOWASM_JIT_COMPILED);
     assert(p->jit_functions[READ].state==TURBOWASM_JIT_COMPILED);
 #endif
-    tw_db_bridge_stop(&f->bridge);
+    if(pending) {
+        /* The genuine SET is still waiting on native I/O. Park the bound
+           guest execution; no result is yet in its completion mailbox. */
+        turbowasm_execution execution={0},foreign={0};
+        turbowasm_value arg=i64(pending->operation);
+        assert(turbowasm_execution_create(&execution,&f->instance,AWAIT,&arg,1)==TURBOWASM_OK);
+        assert(tw_db_bridge_resume(&f->bridge,&execution,NULL)==TURBOWASM_YIELDED);
+        assert(turbowasm_execution_yield_reason_get(&execution)==TURBOWASM_YIELD_HOST_WAIT);
+        turbowasm_host_wait wait={0};
+        assert(turbowasm_execution_pending_host_wait(&execution,&wait));
+        assert(tw_db_bridge_wake(&f->bridge,&execution)==TW_DB_PENDING);
+
+        turbowasm_instance peer={0};
+        assert(turbowasm_instance_create_linked(&peer,&f->module,&f->linker)==TURBOWASM_OK);
+#ifdef TW_DB_TEST_MIR
+        turbowasm_jit_backend jit={0};
+        assert(turbowasm_mir_backend_create(&jit)==TURBOWASM_OK);
+        assert(turbowasm_jit_instance_attach_backend(peer.impl,&jit,1)==TURBOWASM_OK);
+#endif
+        assert(tw_db_bridge_bind(&f->bridge,&peer)==TW_DB_WRONG_STATE);
+        hostile_peer(f,&peer,pending->handle,pending->operation);
+        assert(turbowasm_execution_create(&foreign,&peer,AWAIT,&arg,1)==TURBOWASM_OK);
+        assert(tw_db_bridge_resume(&f->bridge,&foreign,NULL)==TURBOWASM_INVALID_ARGUMENT);
+        assert(tw_db_bridge_wake(&f->bridge,&foreign)==TW_DB_WRONG_STATE);
+        assert(tw_db_bridge_destroy_execution(&f->bridge,&foreign)==TW_DB_WRONG_STATE);
+        turbowasm_execution_destroy(&foreign);
+        turbowasm_instance_destroy(&peer);
+        assert(tw_db_bridge_resume(&f->bridge,&execution,NULL)==TURBOWASM_YIELDED);
+
+        /* A separately authorized guest keeps its own namespace and
+           mailbox. Its real Redis operations must not affect this wait. */
+        assert(independent&&independent_handle);
+        const tw_db_bytes args[]={key,binary};
+        command(independent,independent_handle,TW_DB_SET,args,2,ok_reply,sizeof ok_reply);
+        command(independent,independent_handle,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+        assert(tw_db_bridge_wake(&f->bridge,&execution)==TW_DB_PENDING);
+
+        /* Stop alone cannot detach or free a retained execution. Destroy
+           unwinds the actual host callback with INTERRUPTED and requests
+           exactly one native cancellation; no receipt is consumed here. */
+        tw_db_bridge_stop(&f->bridge);
+        assert(tw_db_bridge_detach(&f->bridge)==TW_DB_BUSY);
+        assert(tw_db_bridge_destroy(&f->bridge)==TW_DB_BUSY);
+        const unsigned cancels=f->cancel_notifications;
+        assert(tw_db_bridge_destroy_execution(&f->bridge,&execution)==TW_DB_OK&&!execution.impl);
+        assert(f->cancel_notifications==cancels+1u);
+        assert(tw_db_bridge_wake(&f->bridge,&execution)==TW_DB_WRONG_STATE);
+    } else {
+        tw_db_bridge_stop(&f->bridge);
+    }
     assert(submit(&f->instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_DENIED)==0);
     turbowasm_instance_destroy(&f->instance);
     turbowasm_linker_destroy(&f->linker);
@@ -377,12 +466,12 @@ static void destroy(fixture *f,const pending_fault *pending) {
     assert(tw_db_bridge_detach(&f->bridge)==TW_DB_OK);
     tw_db_shutdown_action action;
     if(pending) {
-        /* No active Wasm execution is retained, but the already admitted SET
-           still owns native work. Only detached host cleanup may cancel it. */
+        /* Execution destruction requested cancel, but the admitted SET
+           retains native work until the original receipt is delivered.
+           Shutdown must WAIT rather than issue a second cancellation. */
         assert(tw_db_bridge_destroy(&f->bridge)==TW_DB_BUSY);
         assert(tw_db_worker_destroy(&f->worker)==TW_DB_BUSY);
-        assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
-            action.kind==TW_DB_SHUTDOWN_CANCEL&&action.operation==pending->operation);
+        const unsigned cancels=f->cancel_notifications;
         assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
             action.kind==TW_DB_SHUTDOWN_WAIT);
         deliver(&f->worker,&f->wake);
@@ -390,7 +479,7 @@ static void destroy(fixture *f,const pending_fault *pending) {
             action.kind==TW_DB_SHUTDOWN_RETIRED&&action.operation==pending->operation&&
             action.receipt.outcome==TW_DB_OUTCOME_UNKNOWN&&action.receipt.size==0);
         assert(f->starts==pending->starts&&f->last_interrupted&&
-            f->last_finished<f->last_deadline);
+            f->last_finished<f->last_deadline&&f->cancel_notifications==cancels);
         relay_control(required("TW_REDIS_FAULT_CONTROL"),'V',0);
         assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
         fprintf(stderr,"Redis " ENGINE " shutdown: live WAIT cancelled and UNKNOWN retired before resource close\n");
@@ -706,7 +795,12 @@ int main(void) {
     command(&a,first,TW_DB_DEL,&hash,1,one_reply,sizeof one_reply);
     close_ok(&a,first); /* preserve the committed cache value */
     const pending_fault pending=begin_mixed_shutdown(&a);
-    destroy(&a,&pending);
+    destroy(&a,&pending,&b,isolated);
+    /* The original worker/provider and bridge are now destroyed; the
+       separately bound instance still has its own actual persisted value. */
+    command(&b,isolated,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    command(&b,isolated,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
+    command(&b,isolated,TW_DB_GET,&key,1,nil_reply,sizeof nil_reply);
     /* Only after the original instance and native runtime have completely
        drained, the host explicitly reopens its persistent namespace.
        This is not a replay or a second simultaneous owner of that identity. */
@@ -720,11 +814,11 @@ int main(void) {
     command(&reopened,old_direct,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
     close_ok(&reopened,old_direct);
     qualify_mixed(&reopened,fresh);
-    destroy(&reopened,NULL);destroy(&b,NULL);
+    destroy(&reopened,NULL,NULL,0);destroy(&b,NULL,NULL,0);
     fixture triple={0};
     init(&triple,"instance-triple",driver,filename,true);
     qualify_triple(&triple);
-    destroy(&triple,NULL);
+    destroy(&triple,NULL,NULL,0);
     mixed_storage(driver,filename,false);
     assert(remove(filename)==0);
     fprintf(stderr,"Redis " ENGINE ": binary/nil/empty, six commands, wrong type, namespace isolation, ACL denial, capacity and drain passed\n");

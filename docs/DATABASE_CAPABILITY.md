@@ -1257,3 +1257,39 @@ The new gate qualifies independent native WAIT progress, not preemption
 of arbitrary synchronous database calls. Guest execution interruption
 and hostile instance isolation remain separate gates. No new CI result
 claimed.
+
+## 33. M5c.1 real parked execution interruption and caller isolation (#445)
+
+M5b.2 #472 merged after Native CI #975 8/8 and Spec #572 13/13,
+Linux 249/249, real MySQL 15.56/15.54 s and triple-backend Redis
+interpreter/MIR 5.87/5.89 s. All twelve SET fault gates retired.
+
+Extend the existing mixed shutdown gate rather than add another CTest,
+provider or fault session. The genuine Redis SET response is withheld
+and the mixed SQLite cursor/transaction remain live. Park a real WASM
+AWAIT on the bound instance, verify HOST_WAIT and pending wake. A peer
+linked to that exact capability must be denied every database import,
+including guessed operation/resource handles and deliberately invalid
+memory offsets before guest-memory access. It cannot rebind the bridge,
+resume/wake/destroy the bound execution, or cause native start/cancel.
+Guest tokens are local to a manager, not global secrets; the verified
+boundary is the actual calling instance and its installed grants.
+
+While the execution is parked, a separately bound instance completes
+real Redis SET/GET in its own namespace, then the first bridge stops.
+Early detach/destroy must remain BUSY until the parked execution is
+destroyed via the canonical bridge entry. The retained host callback
+unwinds with INTERRUPTED, requesting exactly one native cancellation;
+a test-only dispatch observer delegates unchanged work to the real
+worker and counts notifications. After detach, shutdown must WAIT
+rather than send another CANCEL; the original UNKNOWN receipt,
+native relay retirement, mixed SQL child-first rollback and checked
+resource CLOSE order remain required. No late wake can target the
+destroyed execution. The separately bound instance still reads and
+deletes its own actual value after the first worker/bridge/provider
+are destroyed. Reopening the first namespace verifies its independent
+Redis persistence and SQLite rollback as before. No global token
+namespace, shared-worker optimization, cross-instance SQL ACL claim,
+new API, compatibility layer, CI job or fault gate. Exact-head CI
+must qualify both interpreter and MIR. M5c.2 will address any remaining
+instance-specific authorization and capacity lifecycle gaps.
