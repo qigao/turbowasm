@@ -40,6 +40,12 @@ CREATE USER 'twci_writer'@'%' IDENTIFIED WITH caching_sha2_password BY 'twci_wri
 CREATE USER 'twci_reader'@'%' IDENTIFIED WITH caching_sha2_password BY 'twci_reader_fixture' REQUIRE SSL;
 GRANT SELECT, INSERT ON twci.* TO 'twci_writer'@'%';
 GRANT SELECT ON twci.* TO 'twci_reader'@'%';
+CREATE USER 'twci_fault'@'%' IDENTIFIED WITH caching_sha2_password BY 'twci_fault_fixture' REQUIRE SSL;
+GRANT SELECT, INSERT ON twci.* TO 'twci_fault'@'%';
+-- Disposable fixture only: count actual COMMIT/ROLLBACK commands for the
+-- dedicated fault account. Never enable statement logging in production.
+SET GLOBAL log_output='TABLE';
+SET GLOBAL general_log=ON;
 SQL
 {
   echo "TW_MYSQL_HOST=127.0.0.1"
@@ -51,4 +57,6 @@ SQL
   echo "TW_MYSQL_PASSWORD=twci_writer_fixture"
   echo "TW_MYSQL_READ_USER=twci_reader"
   echo "TW_MYSQL_READ_PASSWORD=twci_reader_fixture"
+  echo "TW_MYSQL_FAULT_USER=twci_fault"
+  echo "TW_MYSQL_FAULT_PASSWORD=twci_fault_fixture"
 } >> "$GITHUB_ENV"

@@ -8,9 +8,28 @@ for table in items_interp items_mir; do
     --host="$TW_MYSQL_HOST" --port="$TW_MYSQL_PORT" --user="$TW_MYSQL_READ_USER" \
     --ssl-mode=VERIFY_IDENTITY --ssl-ca="$TW_MYSQL_CA_FILE" --batch --skip-column-names \
     "$TW_MYSQL_DATABASE" -e "SELECT id,HEX(payload),n IS NULL FROM $table ORDER BY id")
-  expected=$(printf '7\t00FF6100\t1\n11\t00FF6100\t1\n15\t00FF6100\t1\n17\t00FF6100\t1')
+  expected=$(printf '7\t00FF6100\t1\n11\t00FF6100\t1\n15\t00FF6100\t1\n17\t00FF6100\t1\n18\t00FF6100\t1')
   if [ "$result" != "$expected" ]; then
     printf 'Unexpected committed rows in %s:\n%s\n' "$table" "$result" >&2
     exit 1
   fi
 done
+
+# Independent MySQL-side evidence: the dedicated fault account runs exactly
+# one COMMIT per guest executor and never issues ROLLBACK after a lost reply.
+# No relay TLS parsing or inferred SQL command count is used.
+controls=$(MYSQL_PWD=root mysql --protocol=socket -uroot --batch --skip-column-names <<'SQL'
+SELECT COUNT(*), COUNT(DISTINCT thread_id)
+FROM mysql.general_log
+WHERE user_host LIKE 'twci_fault[twci_fault] @ %'
+  AND command_type='Query' AND argument='COMMIT';
+SELECT COUNT(*) FROM mysql.general_log
+WHERE user_host LIKE 'twci_fault[twci_fault] @ %'
+  AND command_type='Query' AND argument='ROLLBACK';
+SQL
+)
+expected_controls=$(printf '2\t2\n0')
+if [ "$controls" != "$expected_controls" ]; then
+  printf 'Unexpected fault-account transaction controls:\n%s\n' "$controls" >&2
+  exit 1
+fi

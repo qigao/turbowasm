@@ -1,6 +1,9 @@
 #include "database_guest_test.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #ifdef TW_DB_TEST_MIR
 #include "instance_internal.h"
 #include "jit/mir_backend.h"
@@ -22,13 +25,15 @@ static const tw_db_template readable[]={
 static const tw_db_alias aliases[]={
     {"mysql",TW_DB_SQL,TW_DB_MASK(TW_DB_ISOLATION_READ_COMMITTED),0,writable,2},
     {"readonly",TW_DB_SQL,0,0,readable,2},
-    {"bad.tls",TW_DB_SQL,0,0,NULL,0}
+    {"bad.tls",TW_DB_SQL,0,0,NULL,0},
+    {"fault",TW_DB_SQL,TW_DB_MASK(TW_DB_ISOLATION_READ_COMMITTED),0,writable,2}
 };
-static const tw_db_policy policy={{128,24,64,4,3,16},aliases,3};
+static const tw_db_policy policy={{128,24,64,4,3,16},aliases,4};
 static const tw_db_capacity cap={2,1,1,4,128,32768};
 static const uint8_t mysql_alias[]={5,0,0,0,'m','y','s','q','l'};
 static const uint8_t readonly_alias[]={8,0,0,0,'r','e','a','d','o','n','l','y'};
 static const uint8_t wrong_tls[]={7,0,0,0,'b','a','d','.','t','l','s'};
+static const uint8_t fault_alias[]={5,0,0,0,'f','a','u','l','t'};
 static const uint8_t put[]={8,0,0,0,'i','t','e','m','.','p','u','t',2,0,0,0,
     TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0,TW_DB_BLOB,4,0,0,0,0,0xff,0x61,0};
 static const uint8_t get[]={8,0,0,0,'i','t','e','m','.','g','e','t',1,0,0,0,
@@ -68,7 +73,7 @@ typedef struct fixture {
     sync_cond_t gate_cond;
     commit_gate gate;
     bool gate_entered, gate_released;
-    unsigned native_writes,native_queries;
+    unsigned native_writes,native_queries,native_commits;
     uint64_t last_query_ns;
     bool last_query_interrupted;
 } fixture;
@@ -123,7 +128,10 @@ static tw_db_worker_result execute(void *context,const tw_db_worker_call *call,
     uint8_t *bytes,size_t capacity) {
     fixture *f=context;
     const tw_db_opcode op=call->work.request.opcode;
-    if(op==TW_DB_COMMIT)pause_commit(f,GATE_BEFORE_COMMIT);
+    if(op==TW_DB_COMMIT) {
+        pause_commit(f,GATE_BEFORE_COMMIT);
+        ++f->native_commits;
+    }
     if(op==TW_DB_EXECUTE)++f->native_writes;
     uint64_t started=0;
     if(op==TW_DB_QUERY) {
@@ -147,6 +155,24 @@ static const char *required(const char *name) {
     }
     return value;
 }
+/* The host controls the test relay, not the guest or the provider.
+ * The relay acknowledgement is a synchronization event only. It never
+ * supplies an ORM result or observes any plaintext SQL/TLS credentials. */
+static void relay_control(char command_byte) {
+    struct sockaddr_un addr={0};
+    const char *path=required("TW_MYSQL_FAULT_CONTROL");
+    assert(strlen(path)<sizeof addr.sun_path);
+    addr.sun_family=AF_UNIX;
+    memcpy(addr.sun_path,path,strlen(path)+1u);
+    int fd=socket(AF_UNIX,SOCK_STREAM,0);
+    assert(fd>=0);
+    assert(connect(fd,(const struct sockaddr *)&addr,sizeof addr)==0);
+    assert(write(fd,&command_byte,1u)==1);
+    char reply=0;
+    assert(read(fd,&reply,1u)==1&&reply=='K');
+    assert(close(fd)==0);
+}
+
 static uint64_t issue(fixture *f,tw_db_opcode code,uint64_t owner,
     const uint8_t *bytes,size_t size) {
     uint64_t op=submit(&f->instance,code,owner,bytes,size,TW_DB_OK);
@@ -289,6 +315,45 @@ static uint64_t qualify_read_timeout(fixture *f,uint64_t sql,uint64_t ro) {
     return reopened;
 }
 
+static uint64_t qualify_lost_commit(fixture *f,uint64_t sql,uint64_t ro) {
+    /* Only the dedicated fault alias traverses the relay. The reader is
+       a direct verified TLS session with independent server authority. */
+    close_ok(f,sql,TW_DB_CLOSE);
+    uint64_t fault=open_alias(f,fault_alias,sizeof fault_alias);
+    uint64_t tx=begin(f,fault);
+    command(f,tx,18);
+    verify(f,tx,18,true);
+    verify(f,ro,18,false);
+
+    /* Arm on the one live transaction connection before submitting COMMIT.
+       The relay forwards the command unchanged and withholds peer bytes. */
+    relay_control('A');
+    unsigned before=f->native_commits;
+    uint64_t op=issue(f,TW_DB_COMMIT,tx,NULL,0);
+    receipt(&f->instance,op,TW_DB_OUTCOME_UNKNOWN,0);
+    single(&f->instance,DROP,op,TW_DB_OK);
+    assert(f->native_commits==before+1);
+    assert(submit(&f->instance,TW_DB_COMMIT,tx,NULL,0,TW_DB_WRONG_STATE)==0);
+    assert(submit(&f->instance,TW_DB_ROLLBACK,tx,NULL,0,TW_DB_WRONG_STATE)==0);
+    assert(submit(&f->instance,TW_DB_QUERY,tx,get,sizeof get,TW_DB_WRONG_STATE)==0);
+    /* A known durable effect is not permission to synthesize SUCCESS or replay. */
+    verify(f,ro,18,true);
+    close_ok(f,tx,TW_DB_CLOSE);
+    assert(submit(&f->instance,TW_DB_COMMIT,tx,NULL,0,TW_DB_INVALID_HANDLE)==0);
+    assert(submit(&f->instance,TW_DB_QUERY,fault,get,sizeof get,TW_DB_WRONG_STATE)==0);
+    close_ok(f,fault,TW_DB_CLOSE);
+    assert(submit(&f->instance,TW_DB_QUERY,fault,get,sizeof get,TW_DB_INVALID_HANDLE)==0);
+    /* Successful checked CLOSE of a failed native transaction proves the
+       explicit COMMIT_UNKNOWN cleanup path, not another rollback attempt. */
+    relay_control('V');
+    assert(f->native_commits==before+1);
+    verify(f,ro,18,true);
+    uint64_t reopened=open_alias(f,mysql_alias,sizeof mysql_alias);
+    assert(reopened!=sql&&reopened!=fault);
+    verify(f,reopened,18,true);
+    return reopened;
+}
+
 int main(void) {
     const char *root=required("TURBODB_ROOT");
     char driver[4096];
@@ -304,6 +369,13 @@ int main(void) {
     tw_db_mysql_settings reader=writer;
     reader.username=required("TW_MYSQL_READ_USER");reader.password=required("TW_MYSQL_READ_PASSWORD");
     tw_db_mysql_settings bad=writer;bad.server_name="wrong-host.invalid";
+    tw_db_mysql_settings fault=writer;
+    const char *fault_port_text=required("TW_MYSQL_FAULT_PORT");
+    unsigned long fault_port=strtoul(fault_port_text,&end,10);
+    assert(end!=fault_port_text&&!*end&&fault_port>0&&fault_port<=UINT16_MAX&&fault_port!=port);
+    fault.port=(uint16_t)fault_port;
+    fault.username=required("TW_MYSQL_FAULT_USER");
+    fault.password=required("TW_MYSQL_FAULT_PASSWORD");
     const char *const writes[]={
         "INSERT INTO " TEST_TABLE "(id,payload) VALUES(?1,?2)",
         "SELECT id,payload,n FROM " TEST_TABLE " WHERE id=?1"
@@ -313,9 +385,10 @@ int main(void) {
     tw_db_orm_alias native[]={
         {.statements=writes,.statement_count=2,.source.mysql=writer},
         {.read_only=true,.statements=reads,.statement_count=2,.source.mysql=reader},
-        {.source.mysql=bad}
+        {.source.mysql=bad},
+        {.statements=writes,.statement_count=2,.source.mysql=fault}
     };
-    const tw_db_orm_config config={TW_DB_ORM_MYSQL,driver,native,3,2,1,1,16384,
+    const tw_db_orm_config config={TW_DB_ORM_MYSQL,driver,native,4,2,1,1,16384,
         MYSQL_TIMEOUT_MS,8,4096,4096,65536};
     fixture f={0};
     sync_mutex_init(&f.gate_mutex);sync_cond_init(&f.gate_cond);
@@ -369,6 +442,7 @@ int main(void) {
     verify(&f,ro,12,false);
     ro=qualify_commit_cancellation(&f,sql,ro);
     ro=qualify_read_timeout(&f,sql,ro);
+    sql=qualify_lost_commit(&f,sql,ro);
     /* A server duplicate-key error cannot be replayed as successful work. */
     op=issue(&f,TW_DB_EXECUTE,sql,put,sizeof put);
     receipt(&f.instance,op,TW_DB_OUTCOME_UNKNOWN,0);single(&f.instance,DROP,op,TW_DB_OK);
