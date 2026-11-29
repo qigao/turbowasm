@@ -1,5 +1,8 @@
 #include "database_guest_test.h"
 #include "database_native.h"
+#ifdef TW_DB_TEST_COMPONENT
+#include "fixtures/database_component_sqlite.h"
+#endif
 #include <orm.h>
 #include <orm_runtime.h>
 #include <core/clock.h>
@@ -100,7 +103,7 @@ static DLL_DIRECTORY_COOKIE add_runtime_bin(const char *variable,const char *tar
 
 /* Trusted host setup and post-join persistence verification. Neither the SQL
  * strings nor the filesystem paths are supplied by a guest. */
-static void host_database(const char *driver,const char *filename,bool setup) {
+static void host_database(const char *driver,const char *filename,bool setup,uint64_t expected_rows) {
     orm_error_t error;orm_error_init(&error);
     orm_runtime_config_t cfg;orm_runtime_config_init(&cfg);
     orm_runtime_t *rt=NULL;
@@ -127,8 +130,8 @@ static void host_database(const char *driver,const char *filename,bool setup) {
     assert(orm_query_execute(q,&result,&error)==ORM_STATUS_OK);
     if(!setup) {
         uint64_t rows=0;int64_t id=0;orm_blob_t blob={0};
-        assert(orm_result_row_count(result,&rows,&error)==ORM_STATUS_OK&&rows==2);
-        const int64_t ids[]={7,11};
+        assert(orm_result_row_count(result,&rows,&error)==ORM_STATUS_OK&&rows==expected_rows);
+        const int64_t ids[]={7,11,17};
         for(uint64_t row=0;row<rows;++row) {
             assert(orm_result_get_int64(result,row,0,&id,&error)==ORM_STATUS_OK&&id==ids[row]);
             assert(orm_result_get_blob(result,row,1,&blob,&error)==ORM_STATUS_OK&&
@@ -198,7 +201,7 @@ int main(void) {
         add_runtime_bin("VCPKG_INSTALLED_DIR",triplet)
     };
 #endif
-    host_database(driver,filename,true);
+    host_database(driver,filename,true,0);
 
     const char *select_sql=
         "SELECT items.id+offsets.n AS id,payload,NULL AS n,X'' AS empty_blob,"
@@ -430,9 +433,16 @@ int main(void) {
     assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK);
     assert(tw_db_native_destroy(&sqlite)==TW_DB_OK);
     sync_cond_destroy(&wake.cond);sync_mutex_destroy(&wake.mutex);
-    host_database(driver,filename,false);
+    host_database(driver,filename,false,2);
 #ifdef TW_DB_C_GUEST_PATH
     qualify_c_guest(&policy,&cap,&composition,"qualify_database",5);
+#endif
+#ifdef TW_DB_TEST_COMPONENT
+    qualify_component_guest(&policy,&cap,&composition,database_component_sqlite_bytes,
+        sizeof database_component_sqlite_bytes,"run",17,DATABASE_COMPONENT_SQLITE_RUN_CORE_INDEX);
+    /* A fresh trusted connection after native join proves commit persisted
+       and both explicit rollback and the original Core shutdown rollback did not. */
+    host_database(driver,filename,false,3);
 #endif
     assert(remove(filename)==0);
 #ifdef _WIN32

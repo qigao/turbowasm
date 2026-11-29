@@ -217,4 +217,104 @@ static inline void qualify_c_guest(const tw_db_policy *grants,const tw_db_capaci
 }
 #endif
 
+
+#ifdef TW_DB_TEST_COMPONENT
+#include "database_component.h"
+#include "component_api_internal.h"
+#ifdef TW_DB_TEST_MIR
+#include "instance_internal.h"
+#include "jit/mir_backend.h"
+#endif
+
+/* The real native owner publishes completions only through Worker progress.
+ * Retire relinquished operation receipts between guest resumes, so a long
+ * Component call needs only the configured bounded operation table. No
+ * implicit close is allowed in this qualification: every guest resource
+ * must be explicitly closed and dropped. */
+static inline unsigned component_retire_receipts(tw_db_bridge *bridge,const tw_db_capacity *limits) {
+    unsigned retired=0;
+    for(;;) {
+        tw_db_shutdown_action action={0};
+        assert(tw_db_bridge_cleanup_step(bridge,&action)==TW_DB_OK);
+        if(action.kind==TW_DB_SHUTDOWN_DONE)return retired;
+        assert(action.kind==TW_DB_SHUTDOWN_RETIRED&&action.receipt.outcome==TW_DB_SUCCESS);
+        assert(++retired<=limits->operations);
+    }
+}
+static inline void qualify_component_guest(const tw_db_policy *grants,const tw_db_capacity *limits,
+    const tw_db_native_config *composition,const uint8_t *bytes,size_t length,
+    const char *entry,unsigned expected_parks,uint32_t relay_function) {
+    tw_db_native native={0};tw_db_worker worker={0};tw_db_bridge bridge={0};tw_db_dispatch dispatch={0};
+    const tw_db_worker_config wc={limits->operations,limits->result_bytes,16384,UINT64_C(30000000000),tw_db_native_step,&native};
+    assert(tw_db_native_init(&native,grants,composition)==TW_DB_OK);
+    assert(tw_db_worker_init(&worker,&bridge,&wc,&dispatch)==TW_DB_OK);
+    assert(tw_db_bridge_init(&bridge,grants,limits,&dispatch)==TW_DB_OK);
+    turbowasm_component component={0};turbowasm_component_instance instance={0};
+    turbowasm_component_host_imports imports={0};
+    assert(tw_db_component_imports(&bridge,&imports)==TW_DB_OK);
+    turbowasm_status status=turbowasm_component_load_borrowed(&component,bytes,length);
+    if(status!=TURBOWASM_OK)fprintf(stderr,"Database Component load failed: %d\n",(int)status);
+    assert(status==TURBOWASM_OK);
+    status=turbowasm_component_instance_create_with_host_imports(&instance,&component,&imports,1);
+    if(status!=TURBOWASM_OK)fprintf(stderr,"Database Component link failed: %d\n",(int)status);
+    assert(status==TURBOWASM_OK);
+    turbowasm_component_instance_public_impl *impl=instance.impl;
+#ifdef TW_DB_TEST_MIR
+    for(uint32_t i=0;i<impl->exec.core_instance_count;++i) {
+        if(!impl->exec.core_instances[i].impl)continue;
+        turbowasm_jit_backend backend={0};
+        assert(turbowasm_mir_backend_create(&backend)==TURBOWASM_OK);
+        assert(turbowasm_jit_instance_attach_backend(impl->exec.core_instances[i].impl,&backend,1)==TURBOWASM_OK);
+    }
+#else
+    (void)relay_function;
+#endif
+    assert(tw_db_component_bind(&bridge,&instance)==TW_DB_OK);
+    wake_signal wake={0};sync_mutex_init(&wake.mutex);sync_cond_init(&wake.cond);
+    turbowasm_component_call call={0};
+    turbowasm_name name={(const uint8_t *)entry,(uint32_t)strlen(entry)};
+    assert(turbowasm_component_call_create(&call,&instance,name,NULL,0)==TURBOWASM_OK);
+    status=tw_db_component_resume(&bridge,&call,NULL);
+    unsigned parks=0,retired=0;
+    while(status==TURBOWASM_YIELDED) {
+        assert(++parks<=expected_parks&&turbowasm_component_call_yield_reason_get(&call)==TURBOWASM_YIELD_HOST_WAIT);
+        assert(tw_db_component_wake(&bridge,&call)==TW_DB_PENDING);
+        deliver(&worker,&wake);
+        retired+=component_retire_receipts(&bridge,limits);
+        assert(tw_db_component_wake(&bridge,&call)==TW_DB_OK);
+        status=tw_db_component_resume(&bridge,&call,NULL);
+    }
+    if(status!=TURBOWASM_OK)fprintf(stderr,"Database Component %s failed after %u waits: %d trap=%d\n",
+        entry,parks,(int)status,(int)turbowasm_component_call_trap(&call));
+    assert(status==TURBOWASM_OK&&parks==expected_parks&&turbowasm_component_call_result_count(&call)==1);
+    turbowasm_component_host_value value={0};
+    assert(turbowasm_component_call_take_result(&call,&value)==TURBOWASM_OK&&
+        value.kind==TURBOWASM_COMPONENT_HOST_U32&&value.as.u32==1);
+    assert(turbowasm_component_host_value_destroy(&value)==TURBOWASM_OK);
+    assert(tw_db_component_destroy_call(&bridge,&call)==TW_DB_OK);
+    retired+=component_retire_receipts(&bridge,limits);
+    assert(retired==expected_parks&&impl->exec.resource_table.live_count==0);
+#ifdef TW_DB_TEST_MIR
+    /* The two-module fixtures use memory/realloc in instance 0, import
+       aggregation in instance 1, and the actual guest relay in instance 2. */
+    assert(impl->exec.core_instance_count==3);
+    turbowasm_instance_impl *relay=impl->exec.core_instances[2].impl;
+    assert(relay&&relay->jit_functions[relay_function].state==TURBOWASM_JIT_COMPILED);
+#endif
+    tw_db_bridge_stop(&bridge);
+    turbowasm_component_instance_destroy(&instance);
+    turbowasm_component_destroy(&component);
+    assert(tw_db_component_detach(&bridge)==TW_DB_OK);
+    tw_db_shutdown_action action={0};
+    assert(tw_db_bridge_shutdown_step(&bridge,&action)==TW_DB_OK&&action.kind==TW_DB_SHUTDOWN_DONE);
+    cflow_waitable wait=tw_db_worker_waitable(&worker);cflow_waitable_cancel(&wait);
+    assert(tw_db_worker_destroy(&worker)==TW_DB_OK);
+    assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK);
+    assert(tw_db_native_destroy(&native)==TW_DB_OK);
+    sync_cond_destroy(&wake.cond);sync_mutex_destroy(&wake.mutex);
+    fprintf(stderr,"Native database Component %s: %u real host waits, %u retired receipts, no remaining resource\n",
+        entry,parks,retired);
+}
+#endif
+
 #endif
