@@ -184,7 +184,7 @@ async def main():
             status = await child.wait()
             if status:
                 return status
-            expected = {"reply": 2 if service == "mysql" else 8, "request": 2}
+            expected = {"reply": 2 if service == "mysql" else 10, "request": 2}
             if (relay.completed != expected
                     or relay.target is not None or relay.errors or relay.unexpected):
                 raise RuntimeError(f"invalid relay evidence: completed={relay.completed} "
