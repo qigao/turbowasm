@@ -11,9 +11,9 @@ extern "C" {
  * The constructor copies the descriptor; the context remains borrowed.
  * All database calls deny before bind, including Core start. One bridge
  * per guest; do not mix Core and Component registration. No provider effect
- * at registration. This slice supports opens, operation poll/await/cancel/
- * receipt/take, begin/fetch/commit/rollback/close. Remaining typed command
- * and data methods fail link until implemented. */
+ * at registration. Implements the application-owned database.wit resource
+ * interface, including typed SQL/Redis arguments and typed receipt data.
+ * Unknown functions or mismatched signatures fail link. */
 tw_db_status tw_db_component_imports(tw_db_bridge *bridge,turbowasm_component_host_imports *out);
 tw_db_status tw_db_component_bind(tw_db_bridge *bridge,const turbowasm_component_instance *instance);
 
