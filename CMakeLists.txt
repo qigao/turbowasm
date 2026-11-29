@@ -99,6 +99,7 @@ endif()
 
 # Provider-neutral Core database capability; no native database dependency.
 add_library(turbowasm_database_core STATIC
+  wasm/src/database_codec.c
   wasm/src/database_wire.c
   wasm/src/database_policy.c
   wasm/src/database_lifecycle.c
@@ -850,11 +851,11 @@ install(
   FILES_MATCHING PATTERN "*.h")
 
 # Source-only wasm32 database guest SDK; no Metallic/host compiler dependency.
-install(FILES wasm/include/database_types.h
+install(FILES wasm/include/database_types.h wasm/include/database_codec.h
   DESTINATION "${CMAKE_INSTALL_DATADIR}/turbowasm/database-guest/include")
 install(FILES guest/include/turbodb/db.h
   DESTINATION "${CMAKE_INSTALL_DATADIR}/turbowasm/database-guest/include/turbodb")
-install(FILES guest/src/database_imports.c
+install(FILES guest/src/database_imports.c guest/src/database_requests.c wasm/src/database_codec.c
   DESTINATION "${CMAKE_INSTALL_DATADIR}/turbowasm/database-guest/src")
 
 configure_package_config_file(

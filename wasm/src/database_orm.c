@@ -232,28 +232,15 @@ static tw_db_worker_result open_connection(sql_impl *p,const tw_db_worker_call *
     return (tw_db_worker_result){TW_DB_SUCCESS,(uintptr_t)(i+1),0};
 }
 
-static uint64_t load_le64(const uint8_t *b) {
-    uint64_t v=0;
-    for(unsigned i=0;i<8;++i)v|=(uint64_t)b[i]<<(8u*i);
-    return v;
-}
-
-static orm_value_t bind_value(tw_db_value v) {
+static orm_value_t bind_value(tw_db_parameter v) {
     switch(v.kind) {
     case TW_DB_NULL:return orm_null();
-    case TW_DB_BOOL:return orm_bool(v.payload.data[0]);
-    case TW_DB_I64:{
-        uint64_t bits=load_le64(v.payload.data);int64_t n;
-        memcpy(&n,&bits,sizeof n);return orm_i64(n);
-    }
-    case TW_DB_U64:return orm_u64(load_le64(v.payload.data));
-    case TW_DB_F64:{
-        uint64_t bits=load_le64(v.payload.data);double n;
-        _Static_assert(sizeof(double)==sizeof(uint64_t),"binary64 required");
-        memcpy(&n,&bits,sizeof n);return orm_f64(n);
-    }
-    case TW_DB_TEXT:return orm_text_v(vstr_from_buf((const char *)v.payload.data,v.payload.size));
-    case TW_DB_BLOB:return orm_blob(v.payload.data,v.payload.size);
+    case TW_DB_BOOL:return orm_bool(v.as.boolean);
+    case TW_DB_I64:return orm_i64(v.as.i64);
+    case TW_DB_U64:return orm_u64(v.as.u64);
+    case TW_DB_F64:return orm_f64(v.as.f64);
+    case TW_DB_TEXT:return orm_text_v(vstr_from_buf((const char *)v.as.bytes.data,v.as.bytes.size));
+    case TW_DB_BLOB:return orm_blob(v.as.bytes.data,v.as.bytes.size);
     default:abort(); /* already validated canonical request */
     }
 }
@@ -355,8 +342,8 @@ static tw_db_worker_step execute_sql(sql_impl *p,sql_slot *s,
     tw_db_worker_result out=result(TW_DB_FAILED_NO_EFFECT);
     tw_db_reader reader={q->arguments.data,q->arguments.size};
     for(uint32_t i=0;i<q->argument_count;++i) {
-        tw_db_value value;
-        if(!tw_db_read_value(&reader,p->limits.value_bytes,&value))goto done;
+        tw_db_parameter value;
+        if(!tw_db_read_parameter(&reader,p->limits.value_bytes,&value))goto done;
         if(orm_query_bind(query,bind_value(value),&error)!=ORM_STATUS_OK)goto done;
     }
     if(reader.remaining)goto done;

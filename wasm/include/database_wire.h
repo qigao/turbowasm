@@ -3,7 +3,7 @@
 
 /* Provider-neutral Core database wire and host admission contract. */
 #include <link.h>
-#include <database_types.h>
+#include <database_codec.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -11,21 +11,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef struct tw_db_bytes {
-    const uint8_t *data;
-    size_t size;
-} tw_db_bytes;
-
-typedef struct tw_db_reader {
-    const uint8_t *data;
-    size_t remaining;
-} tw_db_reader;
-
-typedef struct tw_db_value {
-    tw_db_value_kind kind;
-    tw_db_bytes payload;
-} tw_db_value;
 
 typedef struct tw_db_limits {
     size_t request_bytes;
@@ -70,23 +55,6 @@ typedef struct tw_db_request {
     uint32_t argument_count, command, isolation, rows;
     tw_db_bytes arguments;
 } tw_db_request;
-
-/* Zero allocation. Reader views borrow the supplied immutable request bytes.
- * A failed read does not advance the reader or publish an output. */
-bool tw_db_read_value(tw_db_reader *reader, uint32_t max_bytes, tw_db_value *out);
-bool tw_db_read_bytes(tw_db_reader *reader, uint32_t max_bytes, tw_db_bytes *out);
-
-/* Canonical result writer. Each write checks full bounds and leaves the
- * logical writer position unchanged on failure. No allocation. */
-typedef struct tw_db_writer {
-    uint8_t *data;
-    size_t capacity, size;
-} tw_db_writer;
-bool tw_db_write_u32(tw_db_writer *writer,uint32_t value);
-bool tw_db_write_u64(tw_db_writer *writer,uint64_t value);
-bool tw_db_write_bytes(tw_db_writer *writer,tw_db_bytes bytes);
-bool tw_db_write_text(tw_db_writer *writer,tw_db_bytes bytes);
-bool tw_db_write_value(tw_db_writer *writer,uint32_t max_bytes,tw_db_value value);
 
 /* Decode and authorize a fully copied request. On error out is unchanged.
  * No provider invocation, allocation, or external effect occurs here. */

@@ -198,26 +198,23 @@ static bool read_command(uint32_t command) {
    Exact shape is checked even on successful server replies. */
 static tw_db_worker_result encode_reply(redis_provider *p,uint32_t command,
     const redis_reply_t *reply,uint8_t *bytes,size_t capacity) {
-    tw_db_value value={0};
-    uint8_t integer[8];
+    tw_db_parameter value={0};
     if(command==TW_DB_GET||command==TW_DB_HGET) {
         if(reply->type==REDIS_REPLY_NULL)value.kind=TW_DB_NULL;
         else if(reply->type==REDIS_REPLY_BULK_STRING)
-            value=(tw_db_value){TW_DB_BLOB,{(const uint8_t *)reply->str,reply->len}};
+            value=(tw_db_parameter){.kind=TW_DB_BLOB,.as.bytes={(const uint8_t *)reply->str,reply->len}};
         else return (tw_db_worker_result){TW_DB_OUTCOME_UNKNOWN,0,0};
     } else if(command==TW_DB_SET) {
         if(reply->type!=REDIS_REPLY_STRING||reply->len!=2u||
             memcmp(reply->str,"OK",2u))return (tw_db_worker_result){TW_DB_OUTCOME_UNKNOWN,0,0};
-        value=(tw_db_value){TW_DB_TEXT,{(const uint8_t *)reply->str,reply->len}};
+        value=(tw_db_parameter){.kind=TW_DB_TEXT,.as.bytes={(const uint8_t *)reply->str,reply->len}};
     } else {
         if(reply->type!=REDIS_REPLY_INTEGER||reply->integer<0||reply->integer>1)
             return (tw_db_worker_result){TW_DB_OUTCOME_UNKNOWN,0,0};
-        const uint64_t n=(uint64_t)reply->integer;
-        for(unsigned i=0;i<8;++i)integer[i]=(uint8_t)(n>>(8u*i));
-        value=(tw_db_value){TW_DB_I64,{integer,sizeof integer}};
+        value=(tw_db_parameter){.kind=TW_DB_I64,.as.i64=reply->integer};
     }
     tw_db_writer w={bytes,capacity,0};
-    if(!tw_db_write_value(&w,p->policy->limits.value_bytes,value))
+    if(!tw_db_write_parameter(&w,p->policy->limits.value_bytes,value))
         return (tw_db_worker_result){read_command(command)?TW_DB_FAILED_NO_EFFECT:TW_DB_OUTCOME_UNKNOWN,0,0};
     return (tw_db_worker_result){TW_DB_SUCCESS,0,w.size};
 }

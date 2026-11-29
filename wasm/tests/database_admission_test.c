@@ -116,6 +116,46 @@ static void wire(void) {
     memcpy(bad,redis_set,sizeof bad); bad[8]=0;
     reject(redis,TW_DB_REDIS_COMMAND,bad,sizeof bad,TW_DB_INVALID_REQUEST);
 
+    /* The shared typed writer must produce the already-qualified Core bytes,
+       not a second C struct ABI. Keep the original negative-wire fixtures. */
+    uint8_t encoded[128];
+    tw_db_writer writer={encoded,sizeof encoded,0};
+    const tw_db_bytes name={(const uint8_t *)"item.put",8};
+    const uint8_t blob[]={0,'x',0xff};
+    const tw_db_parameter parameters[]={
+        {.kind=TW_DB_I64,.as.i64=1},
+        {.kind=TW_DB_BLOB,.as.bytes={blob,sizeof blob}}
+    };
+    assert(tw_db_write_open_request(&writer,(tw_db_bytes){(const uint8_t *)"local",5}));
+    assert(writer.size==sizeof open_local&&!memcmp(encoded,open_local,sizeof open_local));
+    writer.size=0;
+    assert(tw_db_write_sql_request(&writer,name,parameters,2));
+    assert(writer.size==sizeof put&&!memcmp(encoded,put,sizeof put));
+    writer.size=0;
+    writer.capacity=sizeof put-1;
+    assert(!tw_db_write_sql_request(&writer,name,parameters,2)&&writer.size==0);
+    writer.capacity=sizeof encoded;
+    const uint8_t redis_key[]={'a',0,'b'},redis_blob[]={0,0xff};
+    const tw_db_bytes arguments[]={{redis_key,sizeof redis_key},{redis_blob,sizeof redis_blob}};
+    assert(tw_db_write_redis_request(&writer,TW_DB_SET,arguments,2));
+    assert(writer.size==sizeof redis_set&&!memcmp(encoded,redis_set,sizeof redis_set));
+    writer.size=0;
+    assert(!tw_db_write_redis_request(&writer,TW_DB_SET,arguments,1)&&writer.size==0);
+    const tw_db_parameter scalars[]={
+        {.kind=TW_DB_I64,.as.i64=INT64_MIN},
+        {.kind=TW_DB_U64,.as.u64=UINT64_MAX},
+        {.kind=TW_DB_F64,.as.f64=-1.5},
+        {.kind=TW_DB_BOOL,.as.boolean=true}
+    };
+    for(size_t i=0;i<sizeof scalars/sizeof scalars[0];++i)
+        assert(tw_db_write_parameter(&writer,64,scalars[i]));
+    reader=(tw_db_reader){encoded,writer.size};
+    tw_db_parameter scalar;
+    assert(tw_db_read_parameter(&reader,64,&scalar)&&scalar.kind==TW_DB_I64&&scalar.as.i64==INT64_MIN);
+    assert(tw_db_read_parameter(&reader,64,&scalar)&&scalar.kind==TW_DB_U64&&scalar.as.u64==UINT64_MAX);
+    assert(tw_db_read_parameter(&reader,64,&scalar)&&scalar.kind==TW_DB_F64&&scalar.as.f64==-1.5);
+    assert(tw_db_read_parameter(&reader,64,&scalar)&&scalar.kind==TW_DB_BOOL&&scalar.as.boolean&&!reader.remaining);
+
     const uint8_t values[] = {TW_DB_NULL,0,0,0,0, TW_DB_BLOB,0,0,0,0,
         TW_DB_TEXT,3,0,0,0,0xe4,0xb8,0xad, TW_DB_TEXT,1,0,0,0,0};
     reader = (tw_db_reader){values,sizeof values};
