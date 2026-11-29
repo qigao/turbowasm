@@ -16,8 +16,9 @@ for table in items_interp items_mir; do
 done
 
 # Independent MySQL-side evidence: the dedicated fault account runs exactly
-# one COMMIT per guest executor and never issues ROLLBACK after a lost reply.
-# No relay TLS parsing or inferred SQL command count is used.
+# one COMMIT per guest executor (reply-loss case), and none from the
+# request-loss case. Neither fault session issues ROLLBACK; row 19 must
+# be absent from both tables. No inferred SQL command count from TLS bytes.
 controls=$(MYSQL_PWD=root mysql --protocol=socket -uroot --batch --skip-column-names <<'SQL'
 SELECT COUNT(*), COUNT(DISTINCT thread_id)
 FROM mysql.general_log

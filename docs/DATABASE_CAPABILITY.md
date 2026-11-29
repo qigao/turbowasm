@@ -822,3 +822,31 @@ within the existing live CTest step, with no dependency install,
 production fault injection, extra workflow, or plaintext interception.
 It proves the committed-but-reply-lost case; failure before a command
 reaches the server and other in-transaction loss cases remain separate.
+
+## 19. M3b.4 COMMIT request lost before server execution (#443)
+
+Keep M3b.3 reply loss unchanged (row 18 persists). Add the complementary
+case on a second real transaction with staged row 19, visible to its
+transaction and invisible to the independent direct reader. The existing
+opaque TCP relay is armed in the other direction: it accepts native client
+TCP bytes, but discards all client-to-server bytes until retirement. No
+TLS termination or production driver modification. The server-to-client
+direction remains transparent. Client-local send completion is not proof
+that MySQL received a command.
+
+Require the same OUTCOME_UNKNOWN, zero receipt bytes, quarantined handles,
+no guest replay/rollback, and checked close. Relay evidence must record
+positive discarded client bytes and zero forwarded client bytes after
+arming, no reconnect, and retired session. The direct reader and reopened
+writer must see row 19 absent. Then an independent real transaction must
+successfully insert the same primary key, proving the abandoned server
+transaction's key lock is released, and roll back without persisting it.
+
+The existing independent server oracle continues to require exactly two
+COMMIT commands on distinct fault-account sessions (one reply-loss case
+per interpreter/MIR executor), zero explicit ROLLBACK commands from that
+account, and exactly the previous committed rows, excluding row 19. Both
+loss directions must qualify in both existing live CTests. No timeout
+changes or new production policy. This is loss before *server execution*
+after client-local send, not evidence about a transport failure before
+CNet accepts or completes the write.
