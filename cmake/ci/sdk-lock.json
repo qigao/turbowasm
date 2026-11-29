@@ -19,33 +19,33 @@
     },
     {
       "repo": "cmeta",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "root": "CMETA_ROOT",
       "pkg": "CMeta",
-      "producer": "45233066356",
+      "producer": "46242293871",
       "manifest": {
-        "name": "cmeta-0.1.11-manifest.json",
-        "url": "https://github.com/qigao/cmeta/releases/download/v0.1.11/cmeta-0.1.11-manifest.json",
-        "sha256": "d9b0635d2cfcf31a469a6542c2d4c8f361825d299a42963d6a1f647207c02426",
-        "size": 9689
+        "name": "cmeta-0.1.12-manifest.json",
+        "url": "https://github.com/qigao/cmeta/releases/download/v0.1.12/cmeta-0.1.12-manifest.json",
+        "sha256": "7b0b1a0ec94a624e2f40df7ee405c856c37b2c8c1666d059ddf23d9cd6e3712a",
+        "size": 7337
       },
-      "source": "d1df804d8ec929a9dc8d9db080a40e62baaffc9e",
-      "release_id": 455804892
+      "source": "abf6b803f1377c6e0354d75ef471ea3ce566a1e0",
+      "release_id": 462210929
     },
     {
       "repo": "salts-utils",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "root": "SALTS_UTILS_ROOT",
       "pkg": "SaltsUtils",
-      "producer": "45233106136",
+      "producer": "46244335587",
       "manifest": {
-        "name": "salts-utils-0.1.10-manifest.json",
-        "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.10/salts-utils-0.1.10-manifest.json",
-        "sha256": "ec1924cb2fbf4566e0c9778e7724c7dfd2df3720792c2cd0a186752ae1aa99a3",
-        "size": 13567
+        "name": "salts-utils-0.1.11-manifest.json",
+        "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.11/salts-utils-0.1.11-manifest.json",
+        "sha256": "44934f939bf9e4a41348c89e7e732403fd51aad915cab572145a7158784d9cdf",
+        "size": 7944
       },
-      "source": "f93c7f24b41970739eab6b1fae485baf02269f34",
-      "release_id": 455805973
+      "source": "0e4e6408a9d19990cfe1d45ccf384ce7c42bfc8d",
+      "release_id": 462227666
     },
     {
       "repo": "salts-cnet",
@@ -64,33 +64,33 @@
     },
     {
       "repo": "chttp",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "root": "CHTTP_ROOT",
       "pkg": "Chttp",
-      "producer": "46212921516",
+      "producer": "46247389586",
       "manifest": {
-        "name": "chttp-0.1.7-manifest.json",
-        "url": "https://github.com/qigao/chttp/releases/download/v0.1.7/chttp-0.1.7-manifest.json",
-        "sha256": "166884a904dc5caa6f779070053c824856f365a6d9ca55803e9efe06c2d7f74a",
+        "name": "chttp-0.1.8-manifest.json",
+        "url": "https://github.com/qigao/chttp/releases/download/v0.1.8/chttp-0.1.8-manifest.json",
+        "sha256": "442e936661c835639e99f338569f04cbbe6f9668f28e5d0770e712f7572d6479",
         "size": 14715
       },
-      "source": "3fd8865bad6dda1562f970dd34baf64a6db2c61b",
-      "release_id": 462026366
+      "source": "4153d325df18c9961d03ec81ad69a4b1fa04798e",
+      "release_id": 462239455
     },
     {
       "repo": "turbodb",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "root": "TURBODB_ROOT",
       "pkg": "TurboDB",
-      "producer": "46236560995",
+      "producer": "46247386263",
       "manifest": {
-        "name": "turbodb-0.1.7-manifest.json",
-        "url": "https://github.com/qigao/turbodb/releases/download/v0.1.7/turbodb-0.1.7-manifest.json",
-        "sha256": "2642e96095588a97f11f47e6bfe73f74fe06948a698c8d955277452de05fce84",
+        "name": "turbodb-0.1.8-manifest.json",
+        "url": "https://github.com/qigao/turbodb/releases/download/v0.1.8/turbodb-0.1.8-manifest.json",
+        "sha256": "bf9cfe760275caacfe74a0b7917f3f0ff9c370020f4d4ec256066f40a1ec7a16",
         "size": 19762
       },
-      "source": "deb8fa3cd84c4871859e4cde499e274e4e4bd1de",
-      "release_id": 462150234
+      "source": "ea2db7e0361d9b0e6a574bedbcf0d69bb3a11f20",
+      "release_id": 462238328
     }
   ],
   "profiles": {
@@ -105,17 +105,17 @@
           "profile": "linux-clang-x64"
         },
         "cmeta": {
-          "name": "cmeta-0.1.11-linux-clang-x64.tar",
-          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.11/cmeta-0.1.11-linux-clang-x64.tar",
-          "sha256": "9eaad8694313a0758a5b13d229ebf909c940b3f8b287f4c663327908774e3973",
-          "size": 2590720,
+          "name": "cmeta-0.1.12-linux-clang-x64.tar",
+          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.12/cmeta-0.1.12-linux-clang-x64.tar",
+          "sha256": "79b3956af05a7f739e59f8ebc3992a58ed1f69142d230cc4e338e0087dfd61d7",
+          "size": 2600960,
           "profile": "linux-clang-x64"
         },
         "salts-utils": {
-          "name": "salts-utils-0.1.10-linux-clang-x64.tar",
-          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.10/salts-utils-0.1.10-linux-clang-x64.tar",
-          "sha256": "f01a12c992078eb09be1e9631a9c429abe93f4cc0b35d4fb3e01f05676304002",
-          "size": 7751680,
+          "name": "salts-utils-0.1.11-linux-clang-x64.tar",
+          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.11/salts-utils-0.1.11-linux-clang-x64.tar",
+          "sha256": "d09c4298fc0bb67c3ff929642d4817daa5c22932bc44b5384d98f38c3271d927",
+          "size": 7761920,
           "profile": "linux-clang-x64"
         },
         "salts-cnet": {
@@ -126,16 +126,16 @@
           "profile": "linux-x64"
         },
         "chttp": {
-          "name": "chttp-0.1.7-linux-clang-x64.tar",
-          "url": "https://github.com/qigao/chttp/releases/download/v0.1.7/chttp-0.1.7-linux-clang-x64.tar",
-          "sha256": "e8909d747041e78664964a0539e206b195d789f2c65fbe507387aa0303013588",
+          "name": "chttp-0.1.8-linux-clang-x64.tar",
+          "url": "https://github.com/qigao/chttp/releases/download/v0.1.8/chttp-0.1.8-linux-clang-x64.tar",
+          "sha256": "1da46d328b93f6e16fa46707d4933af2a64597643088e0207d40c94fbfda2e2a",
           "size": 2764800,
           "profile": "linux-clang-x64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.7-linux-clang-x64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.7/turbodb-0.1.7-linux-clang-x64.tar",
-          "sha256": "ac63689916592a296aaee46fc072585ef2991451515fefc15b38899f0c7c2b9a",
+          "name": "turbodb-0.1.8-linux-clang-x64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.8/turbodb-0.1.8-linux-clang-x64.tar",
+          "sha256": "581d7a541b169b33d96f2c3e9a10081fe227447c0f3c505eba8d618a081072df",
           "size": 5355520,
           "profile": "linux-clang-x64"
         }
@@ -152,16 +152,16 @@
           "profile": "linux-clang-arm64"
         },
         "cmeta": {
-          "name": "cmeta-0.1.11-linux-clang-arm64.tar",
-          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.11/cmeta-0.1.11-linux-clang-arm64.tar",
-          "sha256": "923712faa78d84777c58e0ce69b3954af99bc05edf44355dc487d00c1a5c3fd7",
-          "size": 2600960,
+          "name": "cmeta-0.1.12-linux-clang-arm64.tar",
+          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.12/cmeta-0.1.12-linux-clang-arm64.tar",
+          "sha256": "f6af8b2da104ec1b79758846e481c7f84acb80c72ead6f4bc9b4b569953ce101",
+          "size": 2621440,
           "profile": "linux-clang-arm64"
         },
         "salts-utils": {
-          "name": "salts-utils-0.1.10-linux-clang-arm64.tar",
-          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.10/salts-utils-0.1.10-linux-clang-arm64.tar",
-          "sha256": "4ed79d5487777a4121dcf41da75abb250bde14f666a04c018576b3204cb7fed3",
+          "name": "salts-utils-0.1.11-linux-clang-arm64.tar",
+          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.11/salts-utils-0.1.11-linux-clang-arm64.tar",
+          "sha256": "4020c5dd62e5119fc9917dc1edd703d49c9b2a24f754a52ad8a5682502c62729",
           "size": 7608320,
           "profile": "linux-clang-arm64"
         },
@@ -173,16 +173,16 @@
           "profile": "linux-arm64"
         },
         "chttp": {
-          "name": "chttp-0.1.7-linux-clang-arm64.tar",
-          "url": "https://github.com/qigao/chttp/releases/download/v0.1.7/chttp-0.1.7-linux-clang-arm64.tar",
-          "sha256": "47736de5622b3fef7c963f845135cc332e1a1548dcb45afcd3e18cfe5669e0ee",
+          "name": "chttp-0.1.8-linux-clang-arm64.tar",
+          "url": "https://github.com/qigao/chttp/releases/download/v0.1.8/chttp-0.1.8-linux-clang-arm64.tar",
+          "sha256": "6e1fcee553c7230860b0636dd2358e532fa852be24c9c17a58a4d190c326074c",
           "size": 2887680,
           "profile": "linux-clang-arm64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.7-linux-clang-arm64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.7/turbodb-0.1.7-linux-clang-arm64.tar",
-          "sha256": "96ea4cb15564b52350cac38f7da51200750d0462cef43710afdb3285c0f8e0fb",
+          "name": "turbodb-0.1.8-linux-clang-arm64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.8/turbodb-0.1.8-linux-clang-arm64.tar",
+          "sha256": "f8b02a3a036d954f2a921e5ae200bb51fb03534f38db5f0968a68877f10d480a",
           "size": 4587520,
           "profile": "linux-clang-arm64"
         }
@@ -199,17 +199,17 @@
           "profile": "macos-clang-arm64"
         },
         "cmeta": {
-          "name": "cmeta-0.1.11-macos-clang-arm64.tar",
-          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.11/cmeta-0.1.11-macos-clang-arm64.tar",
-          "sha256": "c78887395c05f74b5bc9ad10692aa7a1551906fc6fad5c8530eefe2b52327e99",
-          "size": 2308608,
+          "name": "cmeta-0.1.12-macos-clang-arm64.tar",
+          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.12/cmeta-0.1.12-macos-clang-arm64.tar",
+          "sha256": "9e535e33e9d5851d6ae857eb6baa8850c940c6dd1f07d285c9821caee82295db",
+          "size": 2323968,
           "profile": "macos-clang-arm64"
         },
         "salts-utils": {
-          "name": "salts-utils-0.1.10-macos-clang-arm64.tar",
-          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.10/salts-utils-0.1.10-macos-clang-arm64.tar",
-          "sha256": "87717c6bba6708c8d9482fa8d3eea73ad7b3f57967cfe2baaff31e89786d4f4d",
-          "size": 5918720,
+          "name": "salts-utils-0.1.11-macos-clang-arm64.tar",
+          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.11/salts-utils-0.1.11-macos-clang-arm64.tar",
+          "sha256": "1c2cea2a9f069a74dda381f24bab726282ddfd799e61d143923e1acb68d82ae4",
+          "size": 5935616,
           "profile": "macos-clang-arm64"
         },
         "salts-cnet": {
@@ -220,17 +220,17 @@
           "profile": "macos-arm64"
         },
         "chttp": {
-          "name": "chttp-0.1.7-macos-clang-arm64.tar",
-          "url": "https://github.com/qigao/chttp/releases/download/v0.1.7/chttp-0.1.7-macos-clang-arm64.tar",
-          "sha256": "354614bfaaae4d503bb6b43e504b1273b456eac0ea1535ae5b3260c48436bd61",
+          "name": "chttp-0.1.8-macos-clang-arm64.tar",
+          "url": "https://github.com/qigao/chttp/releases/download/v0.1.8/chttp-0.1.8-macos-clang-arm64.tar",
+          "sha256": "0a76d20d6cbf4ac3576e9bfb0ccf158d95211b649f7ea039699b8c4df1377237",
           "size": 2338304,
           "profile": "macos-clang-arm64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.7-macos-clang-arm64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.7/turbodb-0.1.7-macos-clang-arm64.tar",
-          "sha256": "15f434c40b9bba4344d1b9a68b9b0760972a257c97c71ccc6edeaaf1b35c9d1e",
-          "size": 3766272,
+          "name": "turbodb-0.1.8-macos-clang-arm64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.8/turbodb-0.1.8-macos-clang-arm64.tar",
+          "sha256": "84fac7262b69bbd14bdd2f71ed2817cdd4ab241f6b60c535305dc5d6a03f3ee4",
+          "size": 3766784,
           "profile": "macos-clang-arm64"
         }
       }
@@ -246,17 +246,17 @@
           "profile": "windows-llvm-mingw-x64"
         },
         "cmeta": {
-          "name": "cmeta-0.1.11-windows-llvm-mingw-x64.tar",
-          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.11/cmeta-0.1.11-windows-llvm-mingw-x64.tar",
-          "sha256": "f83723c7a08a43a8e203598e5836486ae817aa07b806c6d8f3429f07601f8dec",
-          "size": 2411520,
+          "name": "cmeta-0.1.12-windows-llvm-mingw-x64.tar",
+          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.12/cmeta-0.1.12-windows-llvm-mingw-x64.tar",
+          "sha256": "a098c9696ef886d08badf001b92a1aa681d30e7ee972d2737d9968eec5beb3ff",
+          "size": 2427904,
           "profile": "windows-llvm-mingw-x64"
         },
         "salts-utils": {
-          "name": "salts-utils-0.1.10-windows-llvm-mingw-x64.tar",
-          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.10/salts-utils-0.1.10-windows-llvm-mingw-x64.tar",
-          "sha256": "c2cac0b820ff64bb7f5d774c914cc3ba03375dd38508ce376f73091e1ee2f039",
-          "size": 6533120,
+          "name": "salts-utils-0.1.11-windows-llvm-mingw-x64.tar",
+          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.11/salts-utils-0.1.11-windows-llvm-mingw-x64.tar",
+          "sha256": "75a12bd19e32bf6d2101bd4ce07267d08e73f7b272bed30f4fe444c1b4131e7a",
+          "size": 6536704,
           "profile": "windows-llvm-mingw-x64"
         },
         "salts-cnet": {
@@ -267,17 +267,17 @@
           "profile": "windows-x64"
         },
         "chttp": {
-          "name": "chttp-0.1.7-windows-llvm-mingw-x64.tar",
-          "url": "https://github.com/qigao/chttp/releases/download/v0.1.7/chttp-0.1.7-windows-llvm-mingw-x64.tar",
-          "sha256": "eb1c8cd12f69aa8dd9a231df167a8525c5d7e39806de55680d667d3a66fa958b",
-          "size": 2947584,
+          "name": "chttp-0.1.8-windows-llvm-mingw-x64.tar",
+          "url": "https://github.com/qigao/chttp/releases/download/v0.1.8/chttp-0.1.8-windows-llvm-mingw-x64.tar",
+          "sha256": "720a70a4506287393cacfa54cf5298130c27c202003dd43811ad0241850e2bb2",
+          "size": 2953216,
           "profile": "windows-llvm-mingw-x64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.7-windows-llvm-mingw-x64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.7/turbodb-0.1.7-windows-llvm-mingw-x64.tar",
-          "sha256": "50b13109352128a6b12d4dbd799b4bf103d75bcb84e4e17a75219a2530ba680b",
-          "size": 3001856,
+          "name": "turbodb-0.1.8-windows-llvm-mingw-x64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.8/turbodb-0.1.8-windows-llvm-mingw-x64.tar",
+          "sha256": "46c4bef0aa2fabbe3b5dfcb6f1f35642a5e15a11fc9b6214d9643ee38beea64f",
+          "size": 3008000,
           "profile": "windows-llvm-mingw-x64"
         }
       }
@@ -293,17 +293,17 @@
           "profile": "windows-llvm-mingw-arm64"
         },
         "cmeta": {
-          "name": "cmeta-0.1.11-windows-llvm-mingw-arm64.tar",
-          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.11/cmeta-0.1.11-windows-llvm-mingw-arm64.tar",
-          "sha256": "82d38eb2f5f233da7d7542f83ae3aa8237e774f0b5fad1ff449b052c7beaacf9",
-          "size": 2349568,
+          "name": "cmeta-0.1.12-windows-llvm-mingw-arm64.tar",
+          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.12/cmeta-0.1.12-windows-llvm-mingw-arm64.tar",
+          "sha256": "164eeecb1fd0f73cf94eb1e4b72f2e46455abe35df70909a6ca9740269440465",
+          "size": 2365440,
           "profile": "windows-llvm-mingw-arm64"
         },
         "salts-utils": {
-          "name": "salts-utils-0.1.10-windows-llvm-mingw-arm64.tar",
-          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.10/salts-utils-0.1.10-windows-llvm-mingw-arm64.tar",
-          "sha256": "039bfd40a327baa3d4be46c8fdca6e7eeb395fe372fb280175ca7e797794af3d",
-          "size": 6112256,
+          "name": "salts-utils-0.1.11-windows-llvm-mingw-arm64.tar",
+          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.11/salts-utils-0.1.11-windows-llvm-mingw-arm64.tar",
+          "sha256": "9e73f01487fa5e6ca742192089c030a7483b10aedfd9d72ed98694304e1eec37",
+          "size": 6116864,
           "profile": "windows-llvm-mingw-arm64"
         },
         "salts-cnet": {
@@ -314,17 +314,17 @@
           "profile": "windows-arm64"
         },
         "chttp": {
-          "name": "chttp-0.1.7-windows-llvm-mingw-arm64.tar",
-          "url": "https://github.com/qigao/chttp/releases/download/v0.1.7/chttp-0.1.7-windows-llvm-mingw-arm64.tar",
-          "sha256": "e2c838d9d30df902cd5b7d7c4dd5053d6fdbd51f90c0c0ee6d949d288e3e7633",
-          "size": 2784768,
+          "name": "chttp-0.1.8-windows-llvm-mingw-arm64.tar",
+          "url": "https://github.com/qigao/chttp/releases/download/v0.1.8/chttp-0.1.8-windows-llvm-mingw-arm64.tar",
+          "sha256": "7820706f7b8472fe03c85ae32e8c4886d92f66eb2e5cacc3a6bed6537e6b4d00",
+          "size": 2791936,
           "profile": "windows-llvm-mingw-arm64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.7-windows-llvm-mingw-arm64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.7/turbodb-0.1.7-windows-llvm-mingw-arm64.tar",
-          "sha256": "7f22fdf58bb70c7a316a181aeb1c5ab8688353e9cdf714451cad3240f1221f9c",
-          "size": 2391552,
+          "name": "turbodb-0.1.8-windows-llvm-mingw-arm64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.8/turbodb-0.1.8-windows-llvm-mingw-arm64.tar",
+          "sha256": "7dfe5d9970e640d9ee964371ca0e3d6685d12a1899d6f83dbba694895adf8453",
+          "size": 2396672,
           "profile": "windows-llvm-mingw-arm64"
         }
       }
@@ -340,17 +340,17 @@
           "profile": "android-x64"
         },
         "cmeta": {
-          "name": "cmeta-0.1.11-android-x64.tar",
-          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.11/cmeta-0.1.11-android-x64.tar",
-          "sha256": "973b54d6840cde7bdd2c6fa38ac2725978fd7eb98f54fa27c5d3836b0dac6f74",
-          "size": 2621440,
+          "name": "cmeta-0.1.12-android-x64.tar",
+          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.12/cmeta-0.1.12-android-x64.tar",
+          "sha256": "3c82f01b42f8c3600934d1d39ec32272f9a8f034d93b6838a5975c247f4ce079",
+          "size": 2631680,
           "profile": "android-x64"
         },
         "salts-utils": {
-          "name": "salts-utils-0.1.10-android-x64.tar",
-          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.10/salts-utils-0.1.10-android-x64.tar",
-          "sha256": "43fe511a55ea10c42acc2a0631aca640a7e2998fd84aa3afebed5a9bf502dee7",
-          "size": 7833600,
+          "name": "salts-utils-0.1.11-android-x64.tar",
+          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.11/salts-utils-0.1.11-android-x64.tar",
+          "sha256": "4ab7fda0e5cf49367e5a38989eb4a48cffd697df0176ecbff43112b2fd0d9d3c",
+          "size": 7843840,
           "profile": "android-x64"
         },
         "salts-cnet": {
@@ -361,17 +361,17 @@
           "profile": "android-x64"
         },
         "chttp": {
-          "name": "chttp-0.1.7-android-x64.tar",
-          "url": "https://github.com/qigao/chttp/releases/download/v0.1.7/chttp-0.1.7-android-x64.tar",
-          "sha256": "e85a68a8ec4309dc89c0ae090520831cef110d60a7f622bff302327e47621ba0",
-          "size": 3123200,
+          "name": "chttp-0.1.8-android-x64.tar",
+          "url": "https://github.com/qigao/chttp/releases/download/v0.1.8/chttp-0.1.8-android-x64.tar",
+          "sha256": "d1286a189b3037985ce565233303823eb1e962745751cbeeb12ad748153d4b4e",
+          "size": 3133440,
           "profile": "android-x64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.7-android-x64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.7/turbodb-0.1.7-android-x64.tar",
-          "sha256": "07f9139631720daa9f1c7c41c798278af305249304d327883e71320ff285d164",
-          "size": 11089920,
+          "name": "turbodb-0.1.8-android-x64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.8/turbodb-0.1.8-android-x64.tar",
+          "sha256": "0df3e51145d8b76513d3e9d7df1fc37cc0365a6b694bf56876492f18e954b12c",
+          "size": 11100160,
           "profile": "android-x64"
         }
       }
@@ -387,17 +387,17 @@
           "profile": "android-arm64"
         },
         "cmeta": {
-          "name": "cmeta-0.1.11-android-arm64.tar",
-          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.11/cmeta-0.1.11-android-arm64.tar",
-          "sha256": "13f667fba8bc90244cee057203617f85e4efa2f95be497390407a1e078b1989e",
-          "size": 2631680,
+          "name": "cmeta-0.1.12-android-arm64.tar",
+          "url": "https://github.com/qigao/cmeta/releases/download/v0.1.12/cmeta-0.1.12-android-arm64.tar",
+          "sha256": "3873fa4b578397bc10d9995264c3db0bba07ec949f37e2c71f19675a3f01b309",
+          "size": 2641920,
           "profile": "android-arm64"
         },
         "salts-utils": {
-          "name": "salts-utils-0.1.10-android-arm64.tar",
-          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.10/salts-utils-0.1.10-android-arm64.tar",
-          "sha256": "ae74d142f84f37506abfa5607d554991a147e37d80578d2696f27c65281ee666",
-          "size": 7628800,
+          "name": "salts-utils-0.1.11-android-arm64.tar",
+          "url": "https://github.com/qigao/salts-utils/releases/download/v0.1.11/salts-utils-0.1.11-android-arm64.tar",
+          "sha256": "12eb81af17050d8596fb56fa5bb47a845f92351054b245a974b0df6e332928b4",
+          "size": 7639040,
           "profile": "android-arm64"
         },
         "salts-cnet": {
@@ -408,17 +408,17 @@
           "profile": "android-arm64"
         },
         "chttp": {
-          "name": "chttp-0.1.7-android-arm64.tar",
-          "url": "https://github.com/qigao/chttp/releases/download/v0.1.7/chttp-0.1.7-android-arm64.tar",
-          "sha256": "e884067f110ef13480ecdfe34e79a882d71a319f0a74607dcc2c3884d9d35de6",
-          "size": 3256320,
+          "name": "chttp-0.1.8-android-arm64.tar",
+          "url": "https://github.com/qigao/chttp/releases/download/v0.1.8/chttp-0.1.8-android-arm64.tar",
+          "sha256": "3a7eae9c97fc296766a27be0edb2489743956aa626850e4324186a99ee1f6235",
+          "size": 3266560,
           "profile": "android-arm64"
         },
         "turbodb": {
-          "name": "turbodb-0.1.7-android-arm64.tar",
-          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.7/turbodb-0.1.7-android-arm64.tar",
-          "sha256": "a012cc90849a7242958c35a7d2e79adcb8d2e093ac92409ea56f4d8cb5ca935c",
-          "size": 10649600,
+          "name": "turbodb-0.1.8-android-arm64.tar",
+          "url": "https://github.com/qigao/turbodb/releases/download/v0.1.8/turbodb-0.1.8-android-arm64.tar",
+          "sha256": "898e8764106217d9bafe169d87c8f250eb1420fe9191b9424f5a95074da4dae3",
+          "size": 10659840,
           "profile": "android-arm64"
         }
       }
