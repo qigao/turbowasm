@@ -17,7 +17,8 @@ typedef struct worker_slot {
     tw_db_worker_result result;
     atomic_bool cancelled;
     bool occupied; /* Wasm owner only */
-    bool active, waiting, woke; /* database owner only */
+    bool active, waiting; /* database owner only */
+    bool woke; /* protected by worker->gate, including foreign wake */
     cflow_waitable waitable;
 } worker_slot;
 
@@ -76,26 +77,51 @@ static void finalized(void *context) {
         abort();
 }
 
-/* Native WAIT wakers are driven by this same delayed owner Scheduler.
-   The callback only records readiness, never enters the driver. */
+/* The single wait gate protects both the readiness bit and the sleep
+   notification. Native I/O may wake on a producer thread; Timer may wake on
+   the database owner, or a waitable may deliver inline during arm. All use
+   this one signal-only path. No provider/guest call or queue admission here. */
+static void signal_locked(worker_impl *p) {
+    p->notified=true;
+    sync_cond_signal(&p->changed);
+}
+
 static void ready_wait(void *context) {
     worker_slot *s=context;
+    worker_impl *p=s->worker;
+    sync_mutex_lock(&p->gate);
     s->woke=true;
+    signal_locked(p);
+    sync_mutex_unlock(&p->gate);
+    /* No slot or worker access after the gate is released. */
+}
+
+static bool wait_woke(worker_slot *s) {
+    worker_impl *p=s->worker;
+    sync_mutex_lock(&p->gate);
+    const bool woke=s->woke;
+    sync_mutex_unlock(&p->gate);
+    return woke;
 }
 
 static bool runnable(worker_slot *s) {
-    return s->active&&(!s->waiting||s->woke||interrupted(s));
+    return s->active&&(!s->waiting||interrupted(s)||wait_woke(s));
 }
 
 static void progress_slot(worker_slot *s) {
     worker_impl *p=s->worker;
     const bool starting=s->call.phase==TW_DB_WORKER_START;
     if(s->waiting) {
-        /* A delivered Timer wake must preserve the publisher's ready bit.
-           Only an outstanding registration needs to be cancelled. */
-        if(!s->woke)cflow_waitable_cancel(&s->waitable);
+        /* Delivered wake is consumed: cancelling it could discard a Timer
+           value or close a live native I/O publisher. An outstanding
+           registration must be disarmed outside the gate: native cancel
+           may wait for an in-flight waker acquiring that same gate. */
+        if(!wait_woke(s))cflow_waitable_cancel(&s->waitable);
         s->waitable=(cflow_waitable){0};
-        s->waiting=s->woke=false;
+        s->waiting=false;
+        sync_mutex_lock(&p->gate);
+        s->woke=false;
+        sync_mutex_unlock(&p->gate);
     }
     tw_db_worker_step step;
     if(starting&&interrupted(s)) {
@@ -115,7 +141,8 @@ static void progress_slot(worker_slot *s) {
     if(step.kind!=TW_DB_WORKER_WAIT)abort();
     s->waitable=step.waitable;
     s->waiting=true;
-    s->woke=false;
+    /* The previous registration was consumed/disarmed before this arm.
+       An inline delivery may set woke before arm returns. */
     if(!cflow_waitable_arm(&s->waitable,(cflow_waker){ready_wait,s})) {
         /* The provider still owns the native operation. Report failure
            directly to its cleanup step, never retry arm or execute SQL again. */
@@ -158,8 +185,7 @@ static bool next_deadline(worker_impl *p,cflow_deadline *out) {
 static void signal_owner(void *context) {
     worker_impl *p=context;
     sync_mutex_lock(&p->gate);
-    p->notified=true;
-    sync_cond_signal(&p->changed);
+    signal_locked(p);
     sync_mutex_unlock(&p->gate);
 }
 

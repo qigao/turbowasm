@@ -987,3 +987,43 @@ provider change, added test executable, permission, workflow or timeout
 adjustment. Existing native close may block the database owner during
 drain; this test proves overlap during native WAIT, not uninterrupted
 progress through arbitrary synchronous commands or close.
+
+## 25. M4a native I/O wake handoff (#444)
+
+TurboDB 0.1.8 Redis provides a bounded scheduler-affine pool
+(`redis_pool_init/connect_next/command_open/stream_next/stream_destroy`)
+and a separately bounded NativeIO runtime. Native I/O publisher wakers
+may execute on the Redis runtime's producer thread, unlike the MySQL
+timer wake driven by the database owner. The existing worker WAIT
+contract must admit both without cross-thread provider execution.
+
+Use the existing owner condition gate for the slot readiness bit and
+notification latch. Wake is a signal-only callback on any thread,
+including immediate delivery during arm. Only the database owner
+consumes it and advances the original provider operation; do not enqueue
+a second continuation or enter the driver from a producer. Never cancel
+a delivered wait just to clear it: a Timer would lose its value and an
+I/O Publisher could close a live actor. Disarm an outstanding wait
+outside the gate so a native cancellation can fence in-flight wakers.
+Provider DONE requires all retained native callback tails to be fenced
+before slot reuse or worker destruction. The existing worker CTest
+exercises a real CFlow mailbox wake from a foreign producer, independent
+work while WAIT is armed, cancel/disarm, and completion before rearm.
+No additional test target or scheduler.
+
+Next M4b uses the released TEDIS pool/NativeIO runtime directly, with
+host-only endpoint/auth configuration, fixed pool/native-buffer budgets,
+one logical Redis resource per admitted owner and a canonical injective
+key encoding from length-counted host tenant/application/instance/alias
+identity plus the admitted logical key. No raw guest prefix, string
+command or RESP parser. GET/HGET accept only nil/bulk; SET only status OK;
+DEL/EXISTS/HSET integer results are bounded by the one-key command
+contract. Canonical guest values use the existing counted value encoding,
+preserving nil versus empty. Publish only after authoritative terminal
+stream and checked destroy. Map NOT_SENT and explicitly qualified
+no-effect server errors separately from SEND_UNCERTAIN/REPLY_UNKNOWN;
+cancelled or failed drain may not create a false receipt or automatically
+repair/replay a command. Keep AUTH/SELECT preparation host-only and
+restrict transport to a trusted deployment (the released Redis API
+exposes no TLS option). Actual Redis provider and server qualification
+remain separate gates.
