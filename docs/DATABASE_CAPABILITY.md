@@ -1093,3 +1093,30 @@ direct handle stays usable and capacity is reclaimed. This slice does
 not change production command/cancellation semantics; new CI evidence
 is required. Deadline-driven and shutdown-during-WAIT coverage remain
 subsequent gates.
+
+## 28. M4e.2 deadline and detached shutdown with live Redis WAIT (#444)
+
+Extend the same real Redis interpreter/MIR tests and shared opaque relay.
+Keep the existing cancel and forced-EOF cases, and add two reply-loss
+cases per engine. The fixture uses a five-second worker deadline and
+three-second native drain timeout. Observe the exact forwarded SET and
+discarded real reply, and complete a direct independent GET while the
+fault operation remains RUNNING. For the deadline case, do not send
+guest cancel or relay disconnect; require the actual recorded monotonic
+deadline to elapse, interruption, UNKNOWN, drained transport and no
+duplicate dispatch. Explicit CLOSE/reopen verifies the stored bytes.
+
+For shutdown, leave the dispatched SET pending, stop guest admission,
+destroy guest instance/linker/module, detach, and require busy early
+bridge/worker destruction. The host shutdown state machine must emit
+one CANCEL, WAIT, and the original UNKNOWN RETIRED audit receipt before
+it dispatches either of the two checked logical CLOSE operations.
+Verify the real relay is retired before resource closes, no late mailbox
+receipt, both CLOSE receipts and final DONE, then join/destroy the worker
+and native provider. Only after all storage and the original identity
+have retired, explicitly reopen its persistent namespace in a fresh
+fixture and verify both the lost-reply SET and independent cache value.
+No effect replay, speculative recovery, virtual time, extra test target,
+job, or production API. The relay requires six reply-loss and two
+request-loss retirements across the two Redis engines; MySQL retains
+two of each. Actual new CI is required before claiming M4 complete.
