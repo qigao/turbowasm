@@ -106,7 +106,10 @@ tw_db_status tw_db_manager_request_drop(tw_db_manager *manager,
  * DISPATCH and CANCEL are delivered once on the owner. */
 typedef enum tw_db_shutdown_kind {
     TW_DB_SHUTDOWN_DONE=1, TW_DB_SHUTDOWN_WAIT, TW_DB_SHUTDOWN_RETIRED,
-    TW_DB_SHUTDOWN_CANCEL, TW_DB_SHUTDOWN_DISPATCH, TW_DB_SHUTDOWN_BLOCKED
+    TW_DB_SHUTDOWN_CANCEL, TW_DB_SHUTDOWN_DISPATCH, TW_DB_SHUTDOWN_BLOCKED,
+    /* Live cleanup only: retained guest child/operation or quota pins an
+     * abandoned resource. Return to guest/owner progress; do not spin. */
+    TW_DB_SHUTDOWN_PINNED
 } tw_db_shutdown_kind;
 typedef struct tw_db_shutdown_action {
     tw_db_shutdown_kind kind;
@@ -115,6 +118,23 @@ typedef struct tw_db_shutdown_action {
     tw_db_work work;
 } tw_db_shutdown_action;
 tw_db_status tw_db_manager_shutdown_next(tw_db_manager *manager,tw_db_shutdown_action *out);
+
+/* Consuming Component destructor admission: allocation-free, no dispatch,
+ * no blocking. Revokes new submissions on a relinquished resource and take
+ * on a relinquished operation. Host-only receipt/lookup APIs remain valid
+ * until cleanup; the canonical guest handle must already be consumed.
+ * Duplicate/foreign/wrong-kind tokens fail unchanged. The manager keeps
+ * the native identity, dependency pins and receipt until actual drain. */
+tw_db_status tw_db_manager_relinquish_resource(tw_db_manager *manager,uint64_t token,tw_db_kind kind);
+tw_db_status tw_db_manager_relinquish_operation(tw_db_manager *manager,uint64_t token);
+/* Same bounded cleanup engine as shutdown, but only relinquished items.
+ * DONE means no relinquished work, not that the whole manager is empty.
+ * PINNED requires guest/owner progress; WAIT requires provider completion.
+ * RETIRED reports the original receipt; BLOCKED keeps failed cleanup sticky
+ * until explicit host recovery after stop/detach. Running explicit CLOSE
+ * is drained rather than cancelled during live cleanup. No provider call
+ * is made here; caller dispatches returned CANCEL/DISPATCH once. */
+tw_db_status tw_db_manager_cleanup_next(tw_db_manager *manager,tw_db_shutdown_action *out);
 /* Trusted host only: confirms the native owner of a BLOCKED automatic CLOSE
  * has been explicitly drained outside this manager. Never invokes a provider
  * or retries the failed close. The failed receipt remains for retirement. */

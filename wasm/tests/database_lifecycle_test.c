@@ -289,9 +289,91 @@ static void allocation_faults(void) {
     turbowasm_runtime_scope_leave(scope);
     assert(p.attempts==allocations&&p.live==0);
 }
+
+static tw_db_shutdown_action cleanup_step(tw_db_manager *m,tw_db_shutdown_kind expected) {
+    tw_db_shutdown_action a={0};
+    assert(tw_db_manager_cleanup_next(m,&a)==TW_DB_OK&&a.kind==expected);
+    return a;
+}
+static void relinquished_resources_and_operations(void) {
+    tw_db_manager m={0};
+    assert(tw_db_manager_init(&m,&policy,&cap)==TW_DB_OK);
+    uint64_t sql=open_sql(&m,100);
+    uint64_t op=submit(&m,sql,TW_DB_BEGIN,zero,4);
+    start(&m,op,100);complete(&m,op,TW_DB_SUCCESS,200,NULL,0);
+    uint64_t tx=take(&m,op);
+    op=submit(&m,tx,TW_DB_QUERY,get,sizeof get);
+    start(&m,op,200);complete(&m,op,TW_DB_SUCCESS,300,NULL,0);
+    uint64_t cursor=take(&m,op);
+    /* An abandoned parent cannot be submitted again, but its live children
+       retain their independent capabilities and pin its native identity. */
+    assert(tw_db_manager_relinquish_resource(&m,sql,TW_DB_REDIS)==TW_DB_INVALID_HANDLE);
+    assert(tw_db_manager_relinquish_resource(&m,sql,TW_DB_SQL)==TW_DB_OK);
+    assert(tw_db_manager_relinquish_resource(&m,sql,TW_DB_SQL)==TW_DB_INVALID_HANDLE);
+    reject(&m,sql,TW_DB_CLOSE,NULL,0,TW_DB_INVALID_HANDLE);
+    cleanup_step(&m,TW_DB_SHUTDOWN_PINNED);
+    op=submit(&m,cursor,TW_DB_FETCH,one,4);
+    start(&m,op,300);
+    assert(tw_db_manager_relinquish_resource(&m,tx,TW_DB_TRANSACTION)==TW_DB_OK);
+    assert(tw_db_manager_relinquish_resource(&m,cursor,TW_DB_CURSOR)==TW_DB_OK);
+    assert(tw_db_manager_relinquish_operation(&m,op)==TW_DB_OK);
+    assert(tw_db_manager_relinquish_operation(&m,op)==TW_DB_INVALID_HANDLE);
+    tw_db_shutdown_action a=cleanup_step(&m,TW_DB_SHUTDOWN_CANCEL);
+    assert(a.operation==op);
+    cleanup_step(&m,TW_DB_SHUTDOWN_WAIT);
+    complete(&m,op,TW_DB_OUTCOME_UNKNOWN,0,NULL,0);
+    a=cleanup_step(&m,TW_DB_SHUTDOWN_RETIRED);
+    assert(a.operation==op&&a.receipt.outcome==TW_DB_OUTCOME_UNKNOWN);
+    const uintptr_t owners[]={300,200,100};
+    const tw_db_kind kinds[]={TW_DB_CURSOR,TW_DB_TRANSACTION,TW_DB_SQL};
+    for(size_t i=0;i<3;++i) {
+        a=cleanup_step(&m,TW_DB_SHUTDOWN_DISPATCH);
+        assert(a.work.native_owner==owners[i]&&a.work.native_kind==kinds[i]&&
+            a.work.request.opcode==TW_DB_CLOSE);
+        cleanup_step(&m,TW_DB_SHUTDOWN_WAIT);
+        complete(&m,a.operation,TW_DB_SUCCESS,0,NULL,0);
+        assert(cleanup_step(&m,TW_DB_SHUTDOWN_RETIRED).operation==a.operation);
+    }
+    cleanup_step(&m,TW_DB_SHUTDOWN_DONE);
+
+    /* Late successful open after destructor cancellation: native ownership
+       cannot become guest-visible. Close it in its original operation slot. */
+    op=submit(&m,0,TW_DB_OPEN_REDIS,cache,sizeof cache);start(&m,op,0);
+    assert(tw_db_manager_relinquish_operation(&m,op)==TW_DB_OK);
+    assert(cleanup_step(&m,TW_DB_SHUTDOWN_CANCEL).operation==op);
+    complete(&m,op,TW_DB_SUCCESS,901,NULL,0);
+    uint64_t resource=0;
+    assert(tw_db_manager_take(&m,op,&resource)==TW_DB_WRONG_STATE&&resource==0);
+    a=cleanup_step(&m,TW_DB_SHUTDOWN_DISPATCH);
+    assert(a.operation==op&&a.work.operation!=op&&a.work.native_owner==901);
+    cleanup_step(&m,TW_DB_SHUTDOWN_WAIT);
+    assert(tw_db_manager_complete(&m,a.work.operation,TW_DB_SUCCESS,0,NULL,0)==TW_DB_OK);
+    assert(cleanup_step(&m,TW_DB_SHUTDOWN_RETIRED).operation==op);
+
+    /* Keep the manager live and able to accept other operations. A failed
+       automatic close is sticky and survives the transition to shutdown. */
+    sql=open_sql(&m,101);
+    assert(tw_db_manager_relinquish_resource(&m,sql,TW_DB_SQL)==TW_DB_OK);
+    a=cleanup_step(&m,TW_DB_SHUTDOWN_DISPATCH);
+    complete(&m,a.operation,TW_DB_FAILED_NO_EFFECT,0,NULL,0);
+    assert(cleanup_step(&m,TW_DB_SHUTDOWN_BLOCKED).operation==a.operation);
+    assert(cleanup_step(&m,TW_DB_SHUTDOWN_BLOCKED).receipt.outcome==TW_DB_FAILED_NO_EFFECT);
+    assert(tw_db_manager_destroy(&m)==TW_DB_BUSY);
+    tw_db_manager_stop(&m);
+    tw_db_shutdown_action blocked={0};
+    assert(tw_db_manager_shutdown_next(&m,&blocked)==TW_DB_OK&&
+        blocked.kind==TW_DB_SHUTDOWN_BLOCKED&&blocked.operation==a.operation);
+    assert(tw_db_manager_confirm_shutdown_close(&m,a.operation)==TW_DB_OK);
+    assert(tw_db_manager_shutdown_next(&m,&blocked)==TW_DB_OK&&
+        blocked.kind==TW_DB_SHUTDOWN_RETIRED&&blocked.receipt.outcome==TW_DB_FAILED_NO_EFFECT);
+    assert(tw_db_manager_shutdown_next(&m,&blocked)==TW_DB_OK&&blocked.kind==TW_DB_SHUTDOWN_DONE);
+    assert(tw_db_manager_destroy(&m)==TW_DB_OK);
+}
+
 int main(void) {
     reservation_and_receipts();
     dependencies_and_quarantine();
+    relinquished_resources_and_operations();
     drain_and_quota();
     owned_policy();
     allocation_faults();

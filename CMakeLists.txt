@@ -851,6 +851,8 @@ install(
   FILES_MATCHING PATTERN "*.h")
 
 # Source-only wasm32 database guest SDK; no Metallic/host compiler dependency.
+install(FILES guest/wit/database.wit
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/turbowasm/database-guest/wit")
 install(FILES wasm/include/database_types.h wasm/include/database_codec.h
   DESTINATION "${CMAKE_INSTALL_DATADIR}/turbowasm/database-guest/include")
 install(FILES guest/include/turbodb/db.h
