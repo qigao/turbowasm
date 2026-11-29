@@ -1093,3 +1093,55 @@ direct handle stays usable and capacity is reclaimed. This slice does
 not change production command/cancellation semantics; new CI evidence
 is required. Deadline-driven and shutdown-during-WAIT coverage remain
 subsequent gates.
+
+## 28. M4e.2 deadline and detached shutdown with live Redis WAIT (#444)
+
+Extend the same real Redis interpreter/MIR tests and shared opaque relay.
+Keep the existing cancel and forced-EOF cases, and add two reply-loss
+cases per engine. The fixture uses a five-second worker deadline and
+three-second native drain timeout. Observe the exact forwarded SET and
+discarded real reply, and complete a direct independent GET while the
+fault operation remains RUNNING. For the deadline case, do not send
+guest cancel or relay disconnect; require the actual recorded monotonic
+deadline to elapse, interruption, UNKNOWN, drained transport and no
+duplicate dispatch. Explicit CLOSE/reopen verifies the stored bytes.
+
+For shutdown, leave the dispatched SET pending, stop guest admission,
+destroy guest instance/linker/module, detach, and require busy early
+bridge/worker destruction. The host shutdown state machine must emit
+one CANCEL, WAIT, and the original UNKNOWN RETIRED audit receipt before
+it dispatches either of the two checked logical CLOSE operations.
+Verify the real relay is retired before resource closes, no late mailbox
+receipt, both CLOSE receipts and final DONE, then join/destroy the worker
+and native provider. Only after all storage and the original identity
+have retired, explicitly reopen its persistent namespace in a fresh
+fixture and verify both the lost-reply SET and independent cache value.
+No effect replay, speculative recovery, virtual time, extra test target,
+job, or production API. The relay requires six reply-loss and two
+request-loss retirements across the two Redis engines; MySQL retains
+two of each. Actual new CI is required before claiming M4 complete.
+
+## 29. M4e.2 released TEDIS ownership correction (#444)
+
+Native CI #967 failed both actual Redis tests before the new deadline:
+interpreter op 38 returned FAILED_NO_EFFECT instead of successful OPEN;
+MIR op 4 returned UNKNOWN instead of a successful nil GET. Six other
+platforms, Linux 249 ordinary CTests, both MySQL cases and Spec #567 passed.
+The old logs do not establish the precise upstream native status.
+
+TurboDB #239/#240 fixes a source-proven VALUE-before-ACK handoff defect
+in TEDIS while preserving the CMeta 0.1.12 sequential Publisher contract.
+Stage the next native descriptor once; transfer only at prepare after
+the previous ACK/release. Runtime capacity follows prepare/release,
+rather than early encoding or driver tails. No retry, idle wait, public
+API or parallel driver. Released TurboDB 0.1.9 (tag 31732b2dfed59fd4cc2bf7c41a55ea14fea8ccd7,
+producer CI #28, source tree 0d144535e284d1a209f960f787f895af8d684424)
+passed all nine qualification jobs, 87 Linux CTests including the real
+waitable-driven pool test, and the existing live MySQL TLS test (4.73 s).
+
+Replace only the TurboDB package and its seven archive entries with
+official v0.1.9 release metadata. The existing SDK restore verifies the
+actual downloaded bytes. All other dependency pins and the #469 deadline,
+shutdown, native WAIT, loss and persistence assertions remain unchanged.
+Exact downstream CI must pass to confirm that this correction resolves
+#967; upstream success alone is not that evidence.

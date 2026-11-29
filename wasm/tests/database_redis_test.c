@@ -48,6 +48,8 @@ typedef struct fixture {
     tw_db_redis_alias aliases[4];
     tw_db_redis_config config;
     unsigned starts;
+    uint64_t last_deadline,last_finished;
+    bool last_interrupted;
 } fixture;
 
 static const char *required(const char *name) {
@@ -60,7 +62,13 @@ static tw_db_worker_step step(void *context,const tw_db_worker_call *call,
     uint8_t *bytes,size_t cap) {
     fixture *f=context;
     if(call->phase==TW_DB_WORKER_START)++f->starts;
-    return tw_db_redis_step(&f->provider,call,bytes,cap);
+    tw_db_worker_step out=tw_db_redis_step(&f->provider,call,bytes,cap);
+    if(call->work.request.opcode==TW_DB_REDIS_COMMAND&&out.kind==TW_DB_WORKER_DONE) {
+        f->last_deadline=call->deadline_ns;
+        f->last_finished=hrtime();
+        f->last_interrupted=call->interrupted(call->interrupt_context);
+    }
+    return out;
 }
 
 static void init(fixture *f,const char *instance_name) {
@@ -88,7 +96,9 @@ static void init(fixture *f,const char *instance_name) {
     invalid.max_key_bytes=1;
     assert(tw_db_redis_init(&f->provider,&policy,&invalid)==TW_DB_LIMIT&&!f->provider.impl);
     assert(tw_db_redis_init(&f->provider,&policy,&f->config)==TW_DB_OK);
-    const tw_db_worker_config wc={4,128,16384,UINT64_C(10000000000),step,f};
+    /* Leave time for the real relay observation, then prove expiry without
+       a wake or guest cancel. The mailbox test wait remains ten seconds. */
+    const tw_db_worker_config wc={4,128,16384,UINT64_C(5000000000),step,f};
     tw_db_dispatch dispatch={0};
     assert(tw_db_worker_init(&f->worker,&f->bridge,&wc,&dispatch)==TW_DB_OK);
     assert(tw_db_bridge_init(&f->bridge,&policy,&capacity,&dispatch)==TW_DB_OK);
@@ -152,13 +162,22 @@ static uint32_t expected_set_bytes(const fixture *f) {
     return (uint32_t)total;
 }
 
-static void qualify_fault(fixture *f,uint64_t direct,bool committed) {
+typedef struct pending_fault {
+    uint64_t handle,operation;
+    uint64_t submitted;
+    unsigned starts;
+} pending_fault;
+
+typedef enum fault_end { FAULT_CANCEL, FAULT_DISCONNECT, FAULT_DEADLINE } fault_end;
+
+static pending_fault begin_fault(fixture *f,uint64_t direct,bool committed) {
     const char *control=required("TW_REDIS_FAULT_CONTROL");
     uint64_t fault=open_alias(f,fault_alias,sizeof fault_alias);
     command(f,fault,TW_DB_GET,&key,1,nil_reply,sizeof nil_reply);
     const tw_db_bytes set_args[]={key,binary};
     uint8_t bytes[256];size_t n=request(bytes,sizeof bytes,TW_DB_SET,set_args,2);
     relay_control(control,committed?'A':'B',expected_set_bytes(f));
+    const uint64_t submitted=hrtime();
     const uint64_t op=submit(&f->instance,TW_DB_REDIS_COMMAND,fault,bytes,n,TW_DB_OK);
     assert(op);
     /* Reply gate observes a real server response; request gate observes
@@ -176,21 +195,39 @@ static void qualify_fault(fixture *f,uint64_t direct,bool committed) {
     turbowasm_value a=i64(op),r[2];
     call(&f->instance,POLL,&a,1,r,2);
     assert(r[0].as.i32==TW_DB_OK&&r[1].as.i32==TW_DB_RUNNING);
-    const unsigned before=f->starts;
-    if(committed) {
+    return (pending_fault){fault,op,submitted,f->starts};
+}
+
+static void qualify_fault(fixture *f,uint64_t direct,fault_end end) {
+    const bool committed=end!=FAULT_DISCONNECT;
+    const char *control=required("TW_REDIS_FAULT_CONTROL");
+    const pending_fault pending=begin_fault(f,direct,committed);
+    const uint64_t fault=pending.handle,op=pending.operation;
+    const tw_db_bytes set_args[]={key,binary};
+    uint8_t bytes[256];size_t n=request(bytes,sizeof bytes,TW_DB_SET,set_args,2);
+    if(end==FAULT_CANCEL) {
         /* Cancel only after real reply loss is proved. Repeated guest
            cancellation must never replay or publish a second receipt. */
         single(&f->instance,CANCEL,op,TW_DB_OK);
         single(&f->instance,CANCEL,op,TW_DB_OK);
-    } else {
+    } else if(end==FAULT_DISCONNECT) {
         /* Lose the request, then force actual transport EOF. Although
            the oracle knows no server effect, the client cannot prove it. */
         relay_control(control,'D',0);
     }
+    /* Deadline case: no cancel, disconnect or synthetic wake. The real
+       worker monotonic deadline must interrupt the retained native WAIT. */
     settle(&f->bridge,&f->worker,&f->wake,&f->instance,op);
     receipt(&f->instance,op,TW_DB_OUTCOME_UNKNOWN,0);
+    if(end==FAULT_DEADLINE) {
+        assert(f->last_interrupted&&f->last_finished>=f->last_deadline);
+        assert(f->last_deadline>=pending.submitted+UINT64_C(5000000000));
+        assert(f->last_finished-pending.submitted<UINT64_C(9000000000));
+        fprintf(stderr,"Redis " ENGINE " deadline: elapsed=%" PRIu64 " ns, actual monotonic expiry and drain\n",
+            f->last_finished-pending.submitted);
+    }
     single(&f->instance,DROP,op,TW_DB_OK);
-    assert(f->starts==before&&tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+    assert(f->starts==pending.starts&&tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
     assert(submit(&f->instance,TW_DB_REDIS_COMMAND,fault,bytes,n,TW_DB_WRONG_STATE)==0);
     /* Native transport must already be retired before the guest receipt.
        Relay verifies one frame only and no reconnect before explicit CLOSE. */
@@ -208,10 +245,10 @@ static void qualify_fault(fixture *f,uint64_t direct,bool committed) {
     command(f,direct,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
     assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
     fprintf(stderr,"Redis " ENGINE " lost-SET %s: independent progress, UNKNOWN, native retirement and actual effect verified\n",
-        committed?"reply/cancel":"request/disconnect");
+        end==FAULT_DEADLINE?"reply/deadline":committed?"reply/cancel":"request/disconnect");
 }
 
-static void destroy(fixture *f) {
+static void destroy(fixture *f,const pending_fault *pending) {
 #ifdef TW_DB_TEST_MIR
     turbowasm_instance_impl *p=f->instance.impl;
     assert(p->jit_functions[SUBMIT].state==TURBOWASM_JIT_COMPILED);
@@ -219,18 +256,41 @@ static void destroy(fixture *f) {
     assert(p->jit_functions[READ].state==TURBOWASM_JIT_COMPILED);
 #endif
     tw_db_bridge_stop(&f->bridge);
+    assert(submit(&f->instance,TW_DB_OPEN_REDIS,0,cache,sizeof cache,TW_DB_DENIED)==0);
     turbowasm_instance_destroy(&f->instance);
     turbowasm_linker_destroy(&f->linker);
     turbowasm_module_destroy(&f->module);
     assert(tw_db_bridge_detach(&f->bridge)==TW_DB_OK);
     tw_db_shutdown_action action;
-    /* Drain the final admitted logical handle through the real close path. */
-    assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
-        action.kind==TW_DB_SHUTDOWN_DISPATCH&&action.work.native_kind==TW_DB_REDIS);
-    assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&action.kind==TW_DB_SHUTDOWN_WAIT);
-    deliver(&f->worker,&f->wake);
-    assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
-        action.kind==TW_DB_SHUTDOWN_RETIRED&&action.receipt.outcome==TW_DB_SUCCESS);
+    if(pending) {
+        /* No active Wasm execution is retained, but the already admitted SET
+           still owns native work. Only detached host cleanup may cancel it. */
+        assert(tw_db_bridge_destroy(&f->bridge)==TW_DB_BUSY);
+        assert(tw_db_worker_destroy(&f->worker)==TW_DB_BUSY);
+        assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
+            action.kind==TW_DB_SHUTDOWN_CANCEL&&action.operation==pending->operation);
+        assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
+            action.kind==TW_DB_SHUTDOWN_WAIT);
+        deliver(&f->worker,&f->wake);
+        assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
+            action.kind==TW_DB_SHUTDOWN_RETIRED&&action.operation==pending->operation&&
+            action.receipt.outcome==TW_DB_OUTCOME_UNKNOWN&&action.receipt.size==0);
+        assert(f->starts==pending->starts&&f->last_interrupted&&
+            f->last_finished<f->last_deadline);
+        relay_control(required("TW_REDIS_FAULT_CONTROL"),'V',0);
+        assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
+        fprintf(stderr,"Redis " ENGINE " shutdown: live WAIT cancelled and UNKNOWN retired before resource close\n");
+    }
+    /* All native work drains before the checked logical closes. */
+    const unsigned handles=pending?2u:1u;
+    for(unsigned i=0;i<handles;++i) {
+        assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
+            action.kind==TW_DB_SHUTDOWN_DISPATCH&&action.work.native_kind==TW_DB_REDIS);
+        assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&action.kind==TW_DB_SHUTDOWN_WAIT);
+        deliver(&f->worker,&f->wake);
+        assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&
+            action.kind==TW_DB_SHUTDOWN_RETIRED&&action.receipt.outcome==TW_DB_SUCCESS);
+    }
     assert(tw_db_bridge_shutdown_step(&f->bridge,&action)==TW_DB_OK&&action.kind==TW_DB_SHUTDOWN_DONE);
     assert(tw_db_worker_progress(&f->worker)==TW_DB_PENDING);
     cflow_waitable wait=tw_db_worker_waitable(&f->worker);cflow_waitable_cancel(&wait);
@@ -289,11 +349,25 @@ int main(void) {
     other=open_alias(&a,cache,sizeof cache);
     command(&a,other,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
     close_ok(&a,other);
-    qualify_fault(&a,first,true);
-    qualify_fault(&a,first,false);
-    command(&a,first,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
+    qualify_fault(&a,first,FAULT_CANCEL);
+    qualify_fault(&a,first,FAULT_DISCONNECT);
+    qualify_fault(&a,first,FAULT_DEADLINE);
     command(&a,first,TW_DB_DEL,&hash,1,one_reply,sizeof one_reply);
-    destroy(&a);destroy(&b);
+    const pending_fault pending=begin_fault(&a,first,true);
+    destroy(&a,&pending);
+    /* Only after the original instance and native runtime have completely
+       drained, the host explicitly reopens its persistent namespace.
+       This is not a replay or a second simultaneous owner of that identity. */
+    fixture reopened={0};
+    init(&reopened,"instance-a");
+    uint64_t fresh=open_alias(&reopened,fault_alias,sizeof fault_alias);
+    command(&reopened,fresh,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    command(&reopened,fresh,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
+    uint64_t old_direct=open_alias(&reopened,cache,sizeof cache);
+    command(&reopened,old_direct,TW_DB_GET,&key,1,binary_reply,sizeof binary_reply);
+    command(&reopened,old_direct,TW_DB_DEL,&key,1,one_reply,sizeof one_reply);
+    close_ok(&reopened,old_direct);
+    destroy(&reopened,NULL);destroy(&b,NULL);
     fprintf(stderr,"Redis " ENGINE ": binary/nil/empty, six commands, wrong type, namespace isolation, ACL denial, capacity and drain passed\n");
     return 0;
 }
