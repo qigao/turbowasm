@@ -66,8 +66,8 @@ spec("generative Component instance resource types") {
     it("shares alias identities within an instance and separates independent instantiations") {
         const turbowasm_component_type_graph *a, *b, *nested;
         nested_metadata();
-        check_equal(turbowasm_component_type_view_create(&source, &views[0]), TURBOWASM_OK);
-        check_equal(turbowasm_component_type_view_create(&source, &views[1]), TURBOWASM_OK);
+        check_equal(turbowasm_component_type_view_create(&source, true, &views[0]), TURBOWASM_OK);
+        check_equal(turbowasm_component_type_view_create(&source, true, &views[1]), TURBOWASM_OK);
         a = &views[0]->binary.type_graph; b = &views[1]->binary.type_graph;
         nested = &a->types[2].as.instance->type_graph;
         check_equal(a->types[0].as.resource.identity, 41u);
@@ -87,12 +87,36 @@ spec("generative Component instance resource types") {
         check_true(turbowasm_component_type_graph_validate(&source.type_graph));
         check_true(turbowasm_component_type_graph_validate(b));
     }
+    it("binds host resources independently in live views and seals nominal claims") {
+        const turbowasm_component_type_graph *a,*b,*nested;
+        int first = 0,second = 0;
+        nested_metadata();
+        check_equal(turbowasm_component_type_view_create(&source,false,&views[0]),TURBOWASM_OK);
+        check_equal(turbowasm_component_type_view_create(&source,false,&views[1]),TURBOWASM_OK);
+        a = &views[0]->binary.type_graph; b = &views[1]->binary.type_graph;
+        nested = &a->types[2].as.instance->type_graph;
+        check_true(turbowasm_component_host_resource_bind(nested,41u,&first,1u));
+        check_true(turbowasm_component_host_resource_bind(b,41u,&second,2u));
+        check_equal(turbowasm_component_host_resource_kind(a,41u,&first),1u);
+        check_equal(turbowasm_component_host_resource_kind(b,41u,&second),2u);
+        check_equal(turbowasm_component_host_resource_kind(b,41u,&first),0u);
+        check_equal(turbowasm_component_host_resource_kind(a,41u,&second),0u);
+        check_false(turbowasm_component_host_resource_bind(a,41u,&second,2u));
+        check_false(turbowasm_component_host_resource_bind(a,42u,&first,1u));
+        turbowasm_component_type_view_seal_host_bindings(views[0]);
+        check_true(turbowasm_component_host_resource_bind(a,41u,&first,1u));
+        check_false(turbowasm_component_host_resource_bind(a,42u,&first,2u));
+        check_null(source.type_graph.view);
+        check_null(a->types[0].as.resource.instance_key);
+        turbowasm_component_type_view_destroy(views[0]); views[0] = NULL;
+        check_equal(turbowasm_component_host_resource_kind(b,41u,&second),2u);
+    }
     it("rolls back every allocation failure without releasing borrowed source metadata") {
         size_t budget, baseline;
         nested_metadata(); baseline = live;
         for (budget = 0u; budget < 32u; ++budget) {
             turbowasm_status status;
-            allowance = budget; status = turbowasm_component_type_view_create(&source, &views[0]);
+            allowance = budget; status = turbowasm_component_type_view_create(&source, true, &views[0]);
             allowance = SIZE_MAX;
             if (status == TURBOWASM_OK) {
                 turbowasm_component_type_view_destroy(views[0]); views[0] = NULL;
@@ -110,7 +134,7 @@ spec("generative Component instance resource types") {
         check_true(turbowasm_component_type_graph_allocate(&source.type_graph, 1u));
         check_true(turbowasm_component_type_graph_define_string(&source.type_graph, 0u));
         baseline = live; allowance = 0u;
-        check_equal(turbowasm_component_type_view_create(&source, &views[0]), TURBOWASM_OK);
+        check_equal(turbowasm_component_type_view_create(&source, true, &views[0]), TURBOWASM_OK);
         check_null(views[0]); check_equal(live, baseline);
     }
     it("releases instance views on failures throughout Core instantiation") {

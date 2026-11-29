@@ -142,9 +142,13 @@ typedef struct turbowasm_component_type {
     } as;
 } turbowasm_component_type;
 
+struct turbowasm_component_type_view;
 typedef struct turbowasm_component_type_graph {
     turbowasm_component_type *types;
     uint32_t count;
+    /* Only instantiated views set this; decoded metadata remains immutable.
+     * Nested graphs borrow the same exec-local resource identity scope. */
+    struct turbowasm_component_type_view *view;
 } turbowasm_component_type_graph;
 
 typedef enum turbowasm_component_instance_type_export_kind {

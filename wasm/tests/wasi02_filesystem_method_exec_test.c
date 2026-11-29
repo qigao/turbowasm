@@ -495,7 +495,9 @@ static void test_component_method_exec(void) {
 
     assert(turbowasm_wasi02_filesystem_component_exec_init(
                &exec, &binary, &bridge) == TURBOWASM_OK);
-    assert(bridge.descriptor_identity_bound);
+    assert(exec.type_view != NULL);
+    assert(turbowasm_component_host_resource_kind(&exec.binary->type_graph,
+        exec.binary->type_graph.types[1u].as.resource.identity,&bridge) == 1u);
 
     argument.kind = TURBOWASM_COMPONENT_TYPE_BORROW;
     argument.as.resource_rep.kind = TURBOWASM_VALUE_I32;

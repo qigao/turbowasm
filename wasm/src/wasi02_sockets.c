@@ -1708,19 +1708,15 @@ static const turbowasm_component_type *socket_component_type_from_ref(
         graph, ref.as.indexed);
 }
 
-static bool socket_bind_identity(
-    uint64_t *identity,
-    bool *bound,
-    uint64_t candidate) {
-    if (identity == NULL || bound == NULL ||
-        candidate == 0u)
-        return false;
-    if (*bound && *identity != candidate)
-        return false;
-    *identity = candidate;
-    *bound = true;
-    return true;
-}
+typedef enum socket_component_resource_kind {
+    SOCKET_COMPONENT_RESOURCE_NONE = 0,
+    SOCKET_COMPONENT_RESOURCE_NETWORK,
+    SOCKET_COMPONENT_RESOURCE_TCP,
+    SOCKET_COMPONENT_RESOURCE_UDP,
+    SOCKET_COMPONENT_RESOURCE_INCOMING,
+    SOCKET_COMPONENT_RESOURCE_OUTGOING,
+    SOCKET_COMPONENT_RESOURCE_RESOLVE
+} socket_component_resource_kind;
 
 static bool socket_bind_resource_type(
     turbowasm_wasi02_sockets *sockets,
@@ -1756,23 +1752,19 @@ static bool socket_bind_resource_type(
     if (strcmp(base->as.resource.package_name, "wasi:sockets") == 0 &&
         strcmp(base->as.resource.interface_name, "network") == 0 &&
         strcmp(base->as.resource.resource_name, "network") == 0)
-        return socket_bind_identity(
-            &sockets->component_network_identity,
-            &sockets->component_network_identity_bound,
-            identity);
+        return turbowasm_component_host_resource_bind(graph,identity,sockets,
+            SOCKET_COMPONENT_RESOURCE_NETWORK);
 
     if (strcmp(base->as.resource.package_name, "wasi:sockets") == 0 &&
         strcmp(base->as.resource.interface_name, "tcp") == 0 &&
         strcmp(base->as.resource.resource_name, "tcp-socket") == 0)
-        return socket_bind_identity(
-            &sockets->component_tcp_identity,
-            &sockets->component_tcp_identity_bound,
-            identity);
+        return turbowasm_component_host_resource_bind(graph,identity,sockets,
+            SOCKET_COMPONENT_RESOURCE_TCP);
 
     if (!strcmp(base->as.resource.package_name, "wasi:sockets") && sockets->network) {
         int kind = tw_network_resource_kind(base->as.resource.interface_name, base->as.resource.resource_name);
         if (kind >= 0 && sockets->network->capacities[kind])
-            return socket_bind_identity(&sockets->network->identities[kind], &sockets->network->identity_bound[kind], identity);
+            return turbowasm_component_host_resource_bind(graph,identity,sockets,(uint32_t)SOCKET_COMPONENT_RESOURCE_UDP+(uint32_t)kind);
     }
 
     if (strcmp(base->as.resource.package_name, "wasi:io") == 0 &&
@@ -1781,10 +1773,8 @@ static bool socket_bind_resource_type(
         if (sockets->streams == NULL ||
             !sockets->streams->initialized)
             return false;
-        return socket_bind_identity(
-            &sockets->streams->component_input_identity,
-            &sockets->streams->component_input_identity_bound,
-            identity);
+        return turbowasm_component_host_resource_bind(graph,identity,sockets->streams,
+            TURBOWASM_WASI02_STREAM_SLOT_INPUT);
     }
 
     if (strcmp(base->as.resource.package_name, "wasi:io") == 0 &&
@@ -1793,10 +1783,8 @@ static bool socket_bind_resource_type(
         if (sockets->streams == NULL ||
             !sockets->streams->initialized)
             return false;
-        return socket_bind_identity(
-            &sockets->streams->component_output_identity,
-            &sockets->streams->component_output_identity_bound,
-            identity);
+        return turbowasm_component_host_resource_bind(graph,identity,sockets->streams,
+            TURBOWASM_WASI02_STREAM_SLOT_OUTPUT);
     }
 
     if (strcmp(base->as.resource.package_name, "wasi:io") == 0 &&
@@ -1805,10 +1793,7 @@ static bool socket_bind_resource_type(
         if (sockets->poll == NULL ||
             !sockets->poll->initialized)
             return false;
-        return socket_bind_identity(
-            &sockets->poll->pollable_identity,
-            &sockets->poll->pollable_identity_bound,
-            identity);
+        return turbowasm_component_host_resource_bind(graph,identity,sockets->poll,1u);
     }
 
     return false;
@@ -2087,32 +2072,13 @@ static bool wasi02_sockets_can_bind(
                sockets, graph, function_type, function);
 }
 
-typedef enum socket_component_resource_kind {
-    SOCKET_COMPONENT_RESOURCE_NONE = 0,
-    SOCKET_COMPONENT_RESOURCE_NETWORK,
-    SOCKET_COMPONENT_RESOURCE_TCP,
-    SOCKET_COMPONENT_RESOURCE_UDP,
-    SOCKET_COMPONENT_RESOURCE_INCOMING,
-    SOCKET_COMPONENT_RESOURCE_OUTGOING,
-    SOCKET_COMPONENT_RESOURCE_RESOLVE
-} socket_component_resource_kind;
-
 static socket_component_resource_kind
 socket_component_identity_kind(
-    const turbowasm_wasi02_sockets *sockets,
+    const turbowasm_wasi02_sockets *sockets,const turbowasm_component_type_graph *graph,
     uint64_t identity) {
-    if (sockets == NULL || identity == 0u)
-        return SOCKET_COMPONENT_RESOURCE_NONE;
-    if (sockets->component_network_identity_bound &&
-        sockets->component_network_identity == identity)
-        return SOCKET_COMPONENT_RESOURCE_NETWORK;
-    if (sockets->component_tcp_identity_bound &&
-        sockets->component_tcp_identity == identity)
-        return SOCKET_COMPONENT_RESOURCE_TCP;
-    if (sockets->network) for (unsigned i = 0; i < TW_NETWORK_KINDS; ++i)
-        if (sockets->network->identity_bound[i] && sockets->network->identities[i] == identity)
-            return (socket_component_resource_kind)(SOCKET_COMPONENT_RESOURCE_UDP + i);
-    return SOCKET_COMPONENT_RESOURCE_NONE;
+    uint32_t kind = turbowasm_component_host_resource_kind(graph,identity,sockets);
+    return kind <= SOCKET_COMPONENT_RESOURCE_RESOLVE
+        ? (socket_component_resource_kind)kind : SOCKET_COMPONENT_RESOURCE_NONE;
 }
 
 static bool socket_imported_resource_identity(
@@ -2143,7 +2109,7 @@ static bool socket_imported_resource_identity(
         return false;
 
     kind = socket_component_identity_kind(
-        sockets, resource_type->as.resource.identity);
+        sockets,graph,resource_type->as.resource.identity);
     if (kind == SOCKET_COMPONENT_RESOURCE_NONE)
         return false;
 
@@ -2154,10 +2120,10 @@ static bool socket_imported_resource_identity(
     return true;
 }
 
-static bool wasi02_sockets_resource_claim(void *context,uint64_t identity) {
+static bool wasi02_sockets_resource_claim(void *context,const turbowasm_component_type_graph *graph,uint64_t identity) {
     const turbowasm_wasi02_sockets *sockets = context;
     return sockets != NULL &&
-        socket_component_identity_kind(sockets,identity) != SOCKET_COMPONENT_RESOURCE_NONE;
+        socket_component_identity_kind(sockets,graph,identity) != SOCKET_COMPONENT_RESOURCE_NONE;
 }
 
 static turbowasm_status wasi02_sockets_resource_lower(
@@ -2245,13 +2211,14 @@ static turbowasm_status wasi02_sockets_resource_lift(
 
 static turbowasm_status wasi02_sockets_resource_drop(
     void *context,
+    const turbowasm_component_type_graph *graph,
     uint64_t resource_identity,
     uint32_t handle) {
     turbowasm_wasi02_sockets *sockets =
         (turbowasm_wasi02_sockets *)context;
     socket_component_resource_kind kind =
         socket_component_identity_kind(
-            sockets, resource_identity);
+            sockets,graph,resource_identity);
     turbowasm_value rep = {0};
     turbowasm_status status;
 

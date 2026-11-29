@@ -42,17 +42,6 @@ typedef struct turbowasm_wasi02_streams {
 
     turbowasm_wasi02_poll *poll;
 
-    /*
-     * Component-graph nominal identities are bound lazily by the import
-     * bridge. Internal stream resource-table identities remain private.
-     */
-    uint64_t component_input_identity;
-    uint64_t component_output_identity;
-    uint64_t component_error_identity;
-    bool component_input_identity_bound;
-    bool component_output_identity_bound;
-    bool component_error_identity_bound;
-
     bool data_busy;
     bool initialized;
 } turbowasm_wasi02_streams;

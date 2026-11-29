@@ -418,7 +418,8 @@ static turbowasm_status component_resource_release_from_host(
     }
     if (exec->imports.resource_drop == NULL || rep.kind != TURBOWASM_VALUE_I32)
         return TURBOWASM_TYPE_MISMATCH;
-    return exec->imports.resource_drop(exec->imports.context, identity, (uint32_t)rep.as.i32);
+    return exec->imports.resource_drop(exec->imports.context, &exec->binary->type_graph,
+        identity, (uint32_t)rep.as.i32);
 }
 
 turbowasm_status turbowasm_component_exec_resource_release(
@@ -2409,13 +2410,13 @@ static turbowasm_status component_import_router_bind_async(turbowasm_component_e
  * claims are a type error, not a registration-order tie break. Resource
  * operation failures (including TYPE_MISMATCH) are terminal for this route. */
 static const turbowasm_component_exec_imports *component_import_router_resource_owner(
-    const turbowasm_component_exec *exec,uint64_t identity) {
+    const turbowasm_component_exec *exec,const turbowasm_component_type_graph *graph,uint64_t identity) {
     const turbowasm_component_exec_imports *owner = NULL;
     if (identity == 0u) return NULL;
     for (uint32_t i = 0u; i < exec->import_set_count; ++i) {
         const turbowasm_component_exec_imports *candidate = &exec->import_sets[i];
         if (candidate->resource_claim == NULL ||
-            !candidate->resource_claim(candidate->context, identity))
+            !candidate->resource_claim(candidate->context, graph, identity))
             continue;
         if (owner != NULL) return NULL;
         owner = candidate;
@@ -2445,7 +2446,7 @@ static turbowasm_status component_import_router_resource_lower(
     turbowasm_component_exec *exec = context;
     const turbowasm_component_exec_imports *owner;
     if (exec == NULL) return TURBOWASM_INVALID_ARGUMENT;
-    owner = component_import_router_resource_owner(exec,
+    owner = component_import_router_resource_owner(exec,graph,
         component_import_router_resource_declaration(graph,type));
     if (owner == NULL || owner->resource_lower == NULL) return TURBOWASM_TYPE_MISMATCH;
     return owner->resource_lower(owner->context,graph,type,value,out_handle);
@@ -2460,7 +2461,7 @@ static turbowasm_status component_import_router_resource_lift(
     turbowasm_component_exec *exec = context;
     const turbowasm_component_exec_imports *owner;
     if (exec == NULL) return TURBOWASM_INVALID_ARGUMENT;
-    owner = component_import_router_resource_owner(exec,
+    owner = component_import_router_resource_owner(exec,graph,
         component_import_router_resource_declaration(graph,type));
     if (owner == NULL || owner->resource_lift == NULL) return TURBOWASM_TYPE_MISMATCH;
     return owner->resource_lift(owner->context,graph,type,handle,out);
@@ -2468,14 +2469,15 @@ static turbowasm_status component_import_router_resource_lift(
 
 static turbowasm_status component_import_router_resource_drop(
     void *context,
+    const turbowasm_component_type_graph *graph,
     uint64_t resource_identity,
     uint32_t handle) {
     turbowasm_component_exec *exec = context;
     const turbowasm_component_exec_imports *owner;
     if (exec == NULL) return TURBOWASM_INVALID_ARGUMENT;
-    owner = component_import_router_resource_owner(exec,resource_identity);
+    owner = component_import_router_resource_owner(exec,graph,resource_identity);
     if (owner == NULL || owner->resource_drop == NULL) return TURBOWASM_TYPE_MISMATCH;
-    return owner->resource_drop(owner->context,resource_identity,handle);
+    return owner->resource_drop(owner->context,graph,resource_identity,handle);
 }
 
 static turbowasm_status component_import_router_init(
@@ -2845,8 +2847,13 @@ static turbowasm_status initialize_exec(
     exec->binary = binary;
     exec->may_leave = true;
 
-    if (limits != NULL) {
-        status = turbowasm_component_type_view_create(binary, &exec->type_view);
+    /* Reuse the existing per-exec type view for synchronous host resources.
+     * Only async execution changes generative type-key semantics. */
+    bool needs_view = limits != NULL;
+    for (size_t j = 0u; j < import_set_count; ++j)
+        if (import_sets[j].resource_claim != NULL) needs_view = true;
+    if (needs_view) {
+        status = turbowasm_component_type_view_create(binary, limits != NULL, &exec->type_view);
         if (status != TURBOWASM_OK) goto fail;
         if (exec->type_view != NULL) {
             binary = &exec->type_view->binary;
@@ -3056,6 +3063,7 @@ static turbowasm_status initialize_exec(
     status = initialize_canon_lower_state(exec, binary);
     if (status != TURBOWASM_OK)
         goto fail;
+    turbowasm_component_type_view_seal_host_bindings(exec->type_view);
 
     /*
      * Process Core instances in index order. Inline instances are provider

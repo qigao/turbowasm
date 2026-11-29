@@ -25,8 +25,6 @@
 typedef struct turbowasm_wasi02_filesystem {
     turbowasm_wasi_fs *filesystem;
     turbowasm_component_resource_table resources;
-    uint64_t descriptor_identity;
-    bool descriptor_identity_bound;
 
     turbowasm_wasi02_streams *streams;
     turbowasm_wasi02_filesystem_stream_provider stream_provider;

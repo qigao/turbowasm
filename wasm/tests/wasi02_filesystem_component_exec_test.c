@@ -134,7 +134,9 @@ static void test_preopens_component_resource_roundtrip(void) {
 
     assert(turbowasm_wasi02_filesystem_component_exec_init(
                &exec, &binary, &bridge) == TURBOWASM_OK);
-    assert(bridge.descriptor_identity_bound);
+    assert(exec.type_view != NULL);
+    assert(turbowasm_component_host_resource_kind(&exec.binary->type_graph,
+        exec.binary->type_graph.types[binary.resource_builtins[0].resource_type].as.resource.identity,&bridge) == 1u);
 
     assert(turbowasm_component_exec_invoke_export(
                &exec,

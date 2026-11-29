@@ -107,6 +107,7 @@ typedef turbowasm_status (*turbowasm_component_import_invoke_fn)(
 typedef turbowasm_status
 (*turbowasm_component_import_resource_drop_fn)(
     void *context,
+    const turbowasm_component_type_graph *graph,
     uint64_t resource_identity,
     uint32_t handle);
 
@@ -149,7 +150,8 @@ typedef struct turbowasm_component_exec_imports {
     /* Required for synchronous resource adapters. Pure nominal ownership
      * query: no handle lookup, allocation, mutation or destructor. The
      * router selects one owner before calling any resource operation. */
-    bool (*resource_claim)(void *context, uint64_t resource_identity);
+    bool (*resource_claim)(void *context, const turbowasm_component_type_graph *graph,
+        uint64_t resource_identity);
 } turbowasm_component_exec_imports;
 
 typedef struct turbowasm_component_exec_canon_lower_context {

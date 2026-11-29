@@ -1919,20 +1919,6 @@ stream_function_by_component_name(
     return NULL;
 }
 
-static bool stream_bind_identity(
-    uint64_t *identity,
-    bool *bound,
-    uint64_t candidate) {
-    if (identity == NULL || bound == NULL ||
-        candidate == 0u)
-        return false;
-    if (*bound && *identity != candidate)
-        return false;
-    *identity = candidate;
-    *bound = true;
-    return true;
-}
-
 static bool stream_bind_resource_type(
     turbowasm_wasi02_streams *streams,
     const turbowasm_component_type_graph *graph,
@@ -1975,10 +1961,8 @@ static bool stream_bind_resource_type(
         strcmp(
             base->as.resource.resource_name,
             "input-stream") == 0)
-        return stream_bind_identity(
-            &streams->component_input_identity,
-            &streams->component_input_identity_bound,
-            identity);
+        return turbowasm_component_host_resource_bind(graph,identity,streams,
+            TURBOWASM_WASI02_STREAM_SLOT_INPUT);
 
     if (strcmp(
             base->as.resource.interface_name,
@@ -1986,10 +1970,8 @@ static bool stream_bind_resource_type(
         strcmp(
             base->as.resource.resource_name,
             "output-stream") == 0)
-        return stream_bind_identity(
-            &streams->component_output_identity,
-            &streams->component_output_identity_bound,
-            identity);
+        return turbowasm_component_host_resource_bind(graph,identity,streams,
+            TURBOWASM_WASI02_STREAM_SLOT_OUTPUT);
 
     if (strcmp(
             base->as.resource.interface_name,
@@ -1997,10 +1979,8 @@ static bool stream_bind_resource_type(
         strcmp(
             base->as.resource.resource_name,
             "error") == 0)
-        return stream_bind_identity(
-            &streams->component_error_identity,
-            &streams->component_error_identity_bound,
-            identity);
+        return turbowasm_component_host_resource_bind(graph,identity,streams,
+            TURBOWASM_WASI02_STREAM_SLOT_ERROR);
 
     if (strcmp(
             base->as.resource.interface_name,
@@ -2011,10 +1991,7 @@ static bool stream_bind_resource_type(
         turbowasm_wasi02_poll *poll = streams->poll;
         if (poll == NULL || !poll->initialized)
             return false;
-        return stream_bind_identity(
-            &poll->pollable_identity,
-            &poll->pollable_identity_bound,
-            identity);
+        return turbowasm_component_host_resource_bind(graph,identity,poll,1u);
     }
 
     return false;
@@ -2240,29 +2217,12 @@ static bool wasi02_streams_can_bind(
 }
 
 static bool stream_component_identity_kind(
-    const turbowasm_wasi02_streams *streams,
-    uint64_t identity,
-    turbowasm_wasi02_stream_slot_kind *out_kind) {
-    turbowasm_wasi02_stream_slot_kind kind =
-        TURBOWASM_WASI02_STREAM_SLOT_NONE;
-
-    if (streams == NULL || identity == 0u)
+    const turbowasm_wasi02_streams *streams,const turbowasm_component_type_graph *graph,
+    uint64_t identity,turbowasm_wasi02_stream_slot_kind *out_kind) {
+    uint32_t kind = turbowasm_component_host_resource_kind(graph,identity,streams);
+    if (kind < TURBOWASM_WASI02_STREAM_SLOT_INPUT || kind > TURBOWASM_WASI02_STREAM_SLOT_ERROR)
         return false;
-
-    if (streams->component_input_identity_bound &&
-        streams->component_input_identity == identity)
-        kind = TURBOWASM_WASI02_STREAM_SLOT_INPUT;
-    else if (streams->component_output_identity_bound &&
-             streams->component_output_identity == identity)
-        kind = TURBOWASM_WASI02_STREAM_SLOT_OUTPUT;
-    else if (streams->component_error_identity_bound &&
-             streams->component_error_identity == identity)
-        kind = TURBOWASM_WASI02_STREAM_SLOT_ERROR;
-    else
-        return false;
-
-    if (out_kind != NULL)
-        *out_kind = kind;
+    if (out_kind != NULL) *out_kind = (turbowasm_wasi02_stream_slot_kind)kind;
     return true;
 }
 
@@ -2296,7 +2256,7 @@ static bool stream_imported_resource_identity(
         resource_type->kind !=
             TURBOWASM_COMPONENT_TYPE_RESOURCE ||
         !stream_component_identity_kind(
-            streams,
+            streams,graph,
             resource_type->as.resource.identity,
             &slot_kind))
         return false;
@@ -2308,10 +2268,10 @@ static bool stream_imported_resource_identity(
     return true;
 }
 
-static bool wasi02_streams_resource_claim(void *context,uint64_t identity) {
+static bool wasi02_streams_resource_claim(void *context,const turbowasm_component_type_graph *graph,uint64_t identity) {
     const turbowasm_wasi02_streams *streams = context;
     return streams != NULL && streams->initialized &&
-        stream_component_identity_kind(streams,identity,NULL);
+        stream_component_identity_kind(streams,graph,identity,NULL);
 }
 
 static turbowasm_status wasi02_streams_resource_lower(
@@ -2391,6 +2351,7 @@ static turbowasm_status wasi02_streams_resource_lift(
 
 static turbowasm_status wasi02_streams_resource_drop(
     void *context,
+    const turbowasm_component_type_graph *graph,
     uint64_t resource_identity,
     uint32_t handle) {
     turbowasm_wasi02_streams *streams =
@@ -2402,7 +2363,7 @@ static turbowasm_status wasi02_streams_resource_drop(
     if (streams == NULL || !streams->initialized || streams->data_busy)
         return TURBOWASM_INVALID_ARGUMENT;
     if (!stream_component_identity_kind(
-            streams, resource_identity, &slot_kind))
+            streams,graph,resource_identity,&slot_kind))
         return TURBOWASM_TYPE_MISMATCH;
 
     /*

@@ -18,8 +18,6 @@ typedef struct turbowasm_wasi02_network {
     turbowasm_component_resource_table tables[TW_NETWORK_KINDS];
     tw_network_slot *slots[TW_NETWORK_KINDS];
     uint32_t capacities[TW_NETWORK_KINDS];
-    uint64_t identities[TW_NETWORK_KINDS];
-    bool identity_bound[TW_NETWORK_KINDS];
 } turbowasm_wasi02_network;
 uint64_t tw_network_resource_id(unsigned kind);
 int tw_network_resource_kind(const char *interface_name, const char *resource_name);

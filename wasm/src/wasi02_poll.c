@@ -478,13 +478,7 @@ static bool bind_pollable_identity(
         return false;
 
     identity = resource_type->as.resource.identity;
-    if (poll->pollable_identity_bound &&
-        poll->pollable_identity != identity)
-        return false;
-
-    poll->pollable_identity = identity;
-    poll->pollable_identity_bound = true;
-    return true;
+    return turbowasm_component_host_resource_bind(graph,identity,poll,1u);
 }
 
 static const turbowasm_wasi02_function_desc *
@@ -620,7 +614,6 @@ static bool imported_pollable_identity(
     const turbowasm_component_type *resource_type;
 
     if (poll == NULL ||
-        !poll->pollable_identity_bound ||
         graph == NULL ||
         ref.kind != TURBOWASM_COMPONENT_TYPE_REF_INDEXED)
         return false;
@@ -636,8 +629,7 @@ static bool imported_pollable_identity(
         graph, handle_type->as.handle.resource_type);
     if (resource_type == NULL ||
         resource_type->kind != TURBOWASM_COMPONENT_TYPE_RESOURCE ||
-        resource_type->as.resource.identity !=
-            poll->pollable_identity)
+        turbowasm_component_host_resource_kind(graph,resource_type->as.resource.identity,poll) != 1u)
         return false;
 
     if (out_kind != NULL)
@@ -645,10 +637,10 @@ static bool imported_pollable_identity(
     return true;
 }
 
-static bool wasi02_poll_resource_claim(void *context,uint64_t identity) {
+static bool wasi02_poll_resource_claim(void *context,const turbowasm_component_type_graph *graph,uint64_t identity) {
     const turbowasm_wasi02_poll *poll = context;
     return poll != NULL && poll->initialized &&
-        poll->pollable_identity_bound && poll->pollable_identity == identity;
+        turbowasm_component_host_resource_kind(graph,identity,poll) == 1u;
 }
 
 static turbowasm_status wasi02_poll_resource_lower(
@@ -710,14 +702,13 @@ static turbowasm_status wasi02_poll_resource_lift(
 
 static turbowasm_status wasi02_poll_resource_drop(
     void *context,
+    const turbowasm_component_type_graph *graph,
     uint64_t resource_identity,
     uint32_t handle) {
     turbowasm_wasi02_poll *poll =
         (turbowasm_wasi02_poll *)context;
 
-    if (poll == NULL || !poll->initialized ||
-        !poll->pollable_identity_bound ||
-        resource_identity != poll->pollable_identity)
+    if (!wasi02_poll_resource_claim(poll,graph,resource_identity))
         return TURBOWASM_TYPE_MISMATCH;
 
     return turbowasm_wasi02_pollable_release(
