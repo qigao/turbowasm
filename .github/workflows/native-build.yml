@@ -102,7 +102,7 @@ jobs:
         run: bash cmake/ci/mysql-live-setup.sh
       - name: Run real MySQL interpreter and MIR CTests
         if: inputs.profile == 'linux-clang-x64' && inputs.tests
-        run: python3 cmake/ci/mysql-live-fault.py ctest --test-dir "build/$CI_PRESET" -L mysql-live --output-on-failure --no-tests=error --output-junit mysql-ctest.xml
+        run: python3 cmake/ci/database-live-fault.py mysql ctest --test-dir "build/$CI_PRESET" -L mysql-live --output-on-failure --no-tests=error --output-junit mysql-ctest.xml
       - name: Verify committed MySQL fixture rows
         if: inputs.profile == 'linux-clang-x64' && inputs.tests
         run: bash cmake/ci/mysql-live-verify.sh
@@ -111,7 +111,7 @@ jobs:
         run: sudo systemctl stop mysql.service
       - name: Run real Redis interpreter and MIR CTests
         if: inputs.profile == 'linux-clang-x64' && inputs.tests
-        run: bash cmake/ci/redis-live.sh ctest --test-dir "build/$CI_PRESET" -L redis-live --output-on-failure --no-tests=error --output-junit redis-ctest.xml
+        run: bash cmake/ci/redis-live.sh python3 cmake/ci/database-live-fault.py redis ctest --test-dir "build/$CI_PRESET" -L redis-live --output-on-failure --no-tests=error --output-junit redis-ctest.xml
       - name: Install SDK
         run: cmake --install "build/$CI_PRESET" --prefix "stage/$CI_PROFILE"
       - uses: actions/upload-artifact@v4

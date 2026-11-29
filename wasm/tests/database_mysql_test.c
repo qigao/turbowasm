@@ -1,9 +1,7 @@
 #include "database_guest_test.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <unistd.h>
+#include "database_fault_test.h"
 #ifdef TW_DB_TEST_MIR
 #include "instance_internal.h"
 #include "jit/mir_backend.h"
@@ -153,23 +151,6 @@ static const char *required(const char *name) {
         abort();
     }
     return value;
-}
-/* The host controls the test relay, not the guest or the provider.
- * The relay acknowledgement is a synchronization event only. It never
- * supplies an ORM result or observes any plaintext SQL/TLS credentials. */
-static void relay_control(char command_byte) {
-    struct sockaddr_un addr={0};
-    const char *path=required("TW_MYSQL_FAULT_CONTROL");
-    assert(strlen(path)<sizeof addr.sun_path);
-    addr.sun_family=AF_UNIX;
-    memcpy(addr.sun_path,path,strlen(path)+1u);
-    int fd=socket(AF_UNIX,SOCK_STREAM,0);
-    assert(fd>=0);
-    assert(connect(fd,(const struct sockaddr *)&addr,sizeof addr)==0);
-    assert(write(fd,&command_byte,1u)==1);
-    char reply=0;
-    assert(read(fd,&reply,1u)==1&&reply=='K');
-    assert(close(fd)==0);
 }
 
 static uint64_t issue(fixture *f,tw_db_opcode code,uint64_t owner,
@@ -421,7 +402,7 @@ static uint64_t qualify_commit_loss(fixture *f,uint64_t sql,uint64_t ro,
     /* Arm on the live transaction before COMMIT. A drops replies only;
        B accepts client bytes but never forwards them to the server.
        Local send completion cannot establish remote execution. */
-    relay_control(committed?'A':'B');
+    relay_control(required("TW_MYSQL_FAULT_CONTROL"),committed?'A':'B',0);
     unsigned before=f->native_commits;
     uint64_t op=issue(f,TW_DB_COMMIT,tx,NULL,0);
     receipt(&f->instance,op,TW_DB_OUTCOME_UNKNOWN,0);
@@ -440,7 +421,7 @@ static uint64_t qualify_commit_loss(fixture *f,uint64_t sql,uint64_t ro,
     assert(submit(&f->instance,TW_DB_QUERY,fault,get,sizeof get,TW_DB_INVALID_HANDLE)==0);
     /* Successful checked CLOSE of a failed native transaction proves the
        explicit COMMIT_UNKNOWN cleanup path, not another rollback attempt. */
-    relay_control('V');
+    relay_control(required("TW_MYSQL_FAULT_CONTROL"),'V',0);
     assert(f->native_commits==before+1);
     verify(f,ro,id,committed);
     uint64_t reopened=open_alias(f,mysql_alias,sizeof mysql_alias);

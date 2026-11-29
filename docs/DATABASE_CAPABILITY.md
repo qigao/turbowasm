@@ -1062,3 +1062,34 @@ the receipt; the logical handle remains for explicit close. Never repair
 a pool implicitly. Failed drain without a safe terminal proof fails fast;
 published CLOSE failure retains a blocked resource instead of retrying.
 No guest credentials or server error text. The existing Linux x64 job now provisions one disposable loopback Redis with a restricted ACL account and runs actual guest interpreter/MIR CTests for all six commands, wrong authentication/type, nil/empty/binary replies, independent alias/instance namespaces, capacity and explicit/shutdown close. No fake server or new job. Exact CI remains required; cancellation during native WAIT and ambiguous writes remain M4e.
+
+## 27. M4e.1 real Redis native WAIT and lost-SET qualification (#444)
+
+Reuse the existing real MySQL opaque TCP loss relay as one shared database
+fixture; both suites retain their existing interpreter/MIR CTests and
+Linux x64 job. No second proxy, RESP parser, fake server reply or added
+CI job. MySQL's four COMMIT-loss gates and server audit remain unchanged.
+The Redis fixture supplies a dedicated host-installed relay alias and
+keeps one direct connection on the same database owner. Only the trusted
+test host can arm the relay; the guest has no control socket or endpoint
+selection. Arm after actual AUTH and a known nil GET.
+
+For reply loss, forward exactly one binary SET and discard its real five
+byte server reply. For request loss, discard exactly one full SET frame
+and forward zero command bytes. Require observed loss before proceeding;
+while the fault operation is RUNNING, the independent direct GET must
+return its actual known binary value. Same-handle QUERY/CLOSE admission
+is busy and a third connection is denied by capacity. Cancel the reply
+loss twice; for request loss force actual EOF after the oracle confirms
+the whole frame was withheld. Both settle UNKNOWN without a result,
+quarantine the logical handle, and retire its native transport before
+publication. Relay verifies exact bytes/no reconnect and one retired
+session; guest-side provider start count and empty completion mailbox
+exclude extra dispatch/receipt. After checked CLOSE the stale token is
+invalid. Reopen the fault alias explicitly and use actual GET to verify
+the SET value is present in the first case and absent in the second,
+without reinterpreting the original UNKNOWN. Verify the independent
+direct handle stays usable and capacity is reclaimed. This slice does
+not change production command/cancellation semantics; new CI evidence
+is required. Deadline-driven and shutdown-during-WAIT coverage remain
+subsequent gates.

@@ -1,8 +1,9 @@
-"""Run the existing live MySQL CTests with one-connection request/reply loss gates.
+"""Shared real database CTest relay, restricted to the disposable loopback server.
 
-All data is forwarded as opaque TCP bytes. Only the native test host can
-arm the gate over a private local Unix socket. No TLS termination, SQL
-parser, production credentials or synthetic database response.
+Forward opaque TCP bytes. Only the native test host controls one dedicated
+fault session over a private Unix socket. Never parse SQL/RESP, terminate
+TLS, invent server replies or log payload/credentials. Redis additionally
+qualifies exact byte-count evidence before cancellation/disconnect.
 """
 import asyncio
 import contextlib
@@ -18,10 +19,14 @@ class Session:
         self.discarded = 0
         self.direction = None
         self.closed = asyncio.Event()
+        self.changed = asyncio.Event()
+        self.cut = asyncio.Event()
+        self.expected = 0
 
 
 class Relay:
-    def __init__(self, host, port):
+    def __init__(self, service, host, port):
+        self.service = service
         self.host = host
         self.port = port
         self.active = set()
@@ -55,14 +60,18 @@ class Relay:
                     if self.target is session:
                         if downstream == (session.direction == "reply"):
                             session.discarded += len(data)
+                            session.changed.set()
                             continue
                         if not downstream:
                             session.forwarded += len(data)
                     dst.write(data)
                     await dst.drain()
+                    if self.target is session:
+                        session.changed.set()
 
             pumps = [asyncio.create_task(pump(reader, upstream, False)),
-                     asyncio.create_task(pump(upstream_reader, writer, True))]
+                     asyncio.create_task(pump(upstream_reader, writer, True)),
+                     asyncio.create_task(session.cut.wait())]
             done, _ = await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
             for p in done:
                 p.result()
@@ -83,7 +92,27 @@ class Relay:
                         await stream.wait_closed()
             self.active.discard(session)
             session.closed.set()
+            session.changed.set()
             self.handlers.discard(task)
+
+    def exact_counts(self, target):
+        if target.direction == "reply":
+            return target.forwarded == target.expected and target.discarded == 5
+        return target.forwarded == 0 and target.discarded == target.expected
+
+    async def observed(self, target):
+        # One SET frame, or that frame plus the server's five-byte OK reply.
+        # The expected frame length is supplied by the trusted test host.
+        # The event loop serializes these counter updates and observations.
+        while not self.exact_counts(target):
+            if target.closed.is_set():
+                raise RuntimeError("fault session closed before exact evidence")
+            if (target.forwarded > target.expected
+                    or target.discarded > (5 if target.direction == "reply" else target.expected)
+                    or (target.direction == "request" and target.forwarded)):
+                raise RuntimeError("unexpected extra command/reply bytes")
+            target.changed.clear()
+            await target.changed.wait()
 
     async def control(self, reader, writer):
         try:
@@ -93,6 +122,20 @@ class Relay:
                     raise RuntimeError("arm requires exactly one active transaction")
                 self.target = next(iter(self.active))
                 self.target.direction = "reply" if command == b"A" else "request"
+                if self.service == "redis":
+                    self.target.expected = int.from_bytes(
+                        await asyncio.wait_for(reader.readexactly(4), 3), "little")
+                    if not 0 < self.target.expected <= 1024:
+                        raise RuntimeError("invalid expected command size")
+            elif command in (b"W", b"D") and self.service == "redis":
+                target = self.target
+                if target is None or target.closed.is_set():
+                    raise RuntimeError("no active fault command")
+                await asyncio.wait_for(self.observed(target), 3)
+                if command == b"D":
+                    # Force genuine EOF after observing the selected loss.
+                    target.cut.set()
+                    await asyncio.wait_for(target.closed.wait(), 3)
             elif command == b"V":
                 target = self.target
                 if target is None:
@@ -102,7 +145,10 @@ class Relay:
                         or (target.direction == "reply" and not target.forwarded)
                         or (target.direction == "request" and target.forwarded)):
                     raise RuntimeError("invalid loss direction evidence or unexpected reconnect")
-                print(f"MySQL lost-COMMIT {target.direction} relay: forwarded={target.forwarded} "
+                if self.service == "redis" and not self.exact_counts(target):
+                    raise RuntimeError("Redis command/reply byte counts differ from one admitted SET")
+                label = "MySQL lost-COMMIT" if self.service == "mysql" else "Redis lost-SET"
+                print(f"{label} {target.direction} relay: forwarded={target.forwarded} "
                       f"discarded={target.discarded} session retired", flush=True)
                 self.completed[target.direction] += 1
                 self.target = None
@@ -118,19 +164,23 @@ class Relay:
 
 
 async def main():
-    if len(sys.argv) < 2:
-        raise SystemExit("usage: mysql-live-fault.py ctest [args...]")
-    relay = Relay(os.environ["TW_MYSQL_HOST"], int(os.environ["TW_MYSQL_PORT"]))
+    if len(sys.argv) < 3 or sys.argv[1] not in ("mysql", "redis"):
+        raise SystemExit("usage: database-live-fault.py mysql|redis ctest [args...]")
+    service = sys.argv[1]
+    prefix = "TW_" + service.upper()
+    host = os.environ["TW_MYSQL_HOST"] if service == "mysql" else "127.0.0.1"
+    relay = Relay(service, host, int(os.environ[prefix + "_PORT"]))
     if relay.host != "127.0.0.1":
-        raise ValueError("fault fixture requires the disposable loopback MySQL service")
-    with tempfile.TemporaryDirectory(prefix="tw-mysql-", dir="/tmp") as tmp:
+        raise ValueError("fault fixture requires the disposable loopback database")
+    with tempfile.TemporaryDirectory(prefix="tw-db-", dir="/tmp") as tmp:
         control_path = str(Path(tmp) / "control.sock")
         server = await asyncio.start_server(relay.data, "127.0.0.1", 0)
         control = await asyncio.start_unix_server(relay.control, control_path)
         try:
-            env = dict(os.environ, TW_MYSQL_FAULT_PORT=str(server.sockets[0].getsockname()[1]),
-                       TW_MYSQL_FAULT_CONTROL=control_path)
-            child = await asyncio.create_subprocess_exec(*sys.argv[1:], env=env)
+            env = dict(os.environ)
+            env[prefix + "_FAULT_PORT"] = str(server.sockets[0].getsockname()[1])
+            env[prefix + "_FAULT_CONTROL"] = control_path
+            child = await asyncio.create_subprocess_exec(*sys.argv[2:], env=env)
             status = await child.wait()
             if status:
                 return status
