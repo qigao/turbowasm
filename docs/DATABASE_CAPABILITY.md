@@ -1293,3 +1293,36 @@ namespace, shared-worker optimization, cross-instance SQL ACL claim,
 new API, compatibility layer, CI job or fault gate. Exact-head CI
 must qualify both interpreter and MIR. M5c.2 will address any remaining
 instance-specific authorization and capacity lifecycle gaps.
+
+## 34. M5c.2 distinct instance grants, quota and untaken native resources (#445)
+
+M5c.1 #473 merged after native CI #977 8/8, Linux 249/249,
+MySQL interpreter/MIR 15.29 s each and mixed Redis interpreter/MIR
+5.82/5.83 s. No spec run was required for its test/doc-only changes.
+
+Extend the same real interpreter/MIR fixture. Instance B is now an
+explicit Redis-only capability: one cache alias (GET/SET/DEL/HGET),
+one native/guest connection, two operation credits, no SQL, cursors
+or transactions. The full instance retains its original policy.
+Both first cache handles are intentionally numerically equal. Verify
+denial of aliases and commands absent from B's policy before dispatch,
+real binary/empty/nil isolation under the same logical key and handle
+number, and no effect on A when B fills its operation table with two
+retained receipts. Dropping one receipt permits fresh work; the other
+snapshot remains unchanged across a real DEL. Continue B's actual
+SET/GET and shutdown independence from M5c.1.
+
+A successful but untaken Redis OPEN counts against connection capacity
+and its guessed resource token cannot be used. DROP issues a single
+checked CLOSE with fresh native dispatch identity; repeated DROP,
+CANCEL and TAKE cannot replay or expose it. Reject stale original
+and duplicate cleanup completion identities through the real manager;
+the actual native receipt alone reclaims the resource. Reopen to prove
+capacity reuse. Apply the same discard path to an actual untaken SQL
+QUERY snapshot: the parent remains pinned until the checked close;
+subsequent QUERY/FETCH verifies credit reuse and original SQL data.
+No synthetic native success, second queue, production changes, new
+job or extra fault gate. This is capability-local authorization and
+quota, not global token secrecy or a database row-level ACL. Actual
+new CI is required; audit guest-memory growth/shared memory and
+supported sanitizers before closing the M5 parent gate.
