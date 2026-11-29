@@ -1,4 +1,4 @@
-"""Run the existing live MySQL CTests with a one-connection reply-loss gate.
+"""Run the existing live MySQL CTests with one-connection request/reply loss gates.
 
 All data is forwarded as opaque TCP bytes. Only the native test host can
 arm the gate over a private local Unix socket. No TLS termination, SQL
@@ -16,6 +16,7 @@ class Session:
     def __init__(self):
         self.forwarded = 0
         self.discarded = 0
+        self.direction = None
         self.closed = asyncio.Event()
 
 
@@ -25,7 +26,7 @@ class Relay:
         self.port = port
         self.active = set()
         self.target = None
-        self.completed = 0
+        self.completed = {"reply": 0, "request": 0}
         self.unexpected = 0
         self.errors = []
         self.handlers = set()
@@ -52,10 +53,11 @@ class Relay:
             async def pump(src, dst, downstream):
                 while data := await src.read(65536):
                     if self.target is session:
-                        if downstream:
+                        if downstream == (session.direction == "reply"):
                             session.discarded += len(data)
                             continue
-                        session.forwarded += len(data)
+                        if not downstream:
+                            session.forwarded += len(data)
                     dst.write(data)
                     await dst.drain()
 
@@ -86,21 +88,24 @@ class Relay:
     async def control(self, reader, writer):
         try:
             command = await asyncio.wait_for(reader.readexactly(1), 3)
-            if command == b"A":
+            if command in (b"A", b"B"):
                 if self.target is not None or len(self.active) != 1:
                     raise RuntimeError("arm requires exactly one active transaction")
                 self.target = next(iter(self.active))
+                self.target.direction = "reply" if command == b"A" else "request"
             elif command == b"V":
                 target = self.target
                 if target is None:
                     raise RuntimeError("no armed transaction")
                 await asyncio.wait_for(target.closed.wait(), 3)
-                if not target.forwarded or not target.discarded or self.unexpected:
-                    raise RuntimeError("missing actual lost-reply traffic or unexpected reconnect")
-                print(f"MySQL lost-COMMIT relay: forwarded={target.forwarded} "
+                if (not target.discarded or self.unexpected
+                        or (target.direction == "reply" and not target.forwarded)
+                        or (target.direction == "request" and target.forwarded)):
+                    raise RuntimeError("invalid loss direction evidence or unexpected reconnect")
+                print(f"MySQL lost-COMMIT {target.direction} relay: forwarded={target.forwarded} "
                       f"discarded={target.discarded} session retired", flush=True)
+                self.completed[target.direction] += 1
                 self.target = None
-                self.completed += 1
             else:
                 raise RuntimeError("invalid relay control")
             writer.write(b"K")
@@ -129,7 +134,8 @@ async def main():
             status = await child.wait()
             if status:
                 return status
-            if relay.completed != 2 or relay.target is not None or relay.errors or relay.unexpected:
+            if (relay.completed != {"reply": 2, "request": 2}
+                    or relay.target is not None or relay.errors or relay.unexpected):
                 raise RuntimeError(f"invalid relay evidence: completed={relay.completed} "
                                    f"unexpected={relay.unexpected} errors={relay.errors}")
             return 0

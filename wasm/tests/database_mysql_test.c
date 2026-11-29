@@ -315,19 +315,21 @@ static uint64_t qualify_read_timeout(fixture *f,uint64_t sql,uint64_t ro) {
     return reopened;
 }
 
-static uint64_t qualify_lost_commit(fixture *f,uint64_t sql,uint64_t ro) {
+static uint64_t qualify_commit_loss(fixture *f,uint64_t sql,uint64_t ro,
+    uint8_t id,bool committed) {
     /* Only the dedicated fault alias traverses the relay. The reader is
        a direct verified TLS session with independent server authority. */
     close_ok(f,sql,TW_DB_CLOSE);
     uint64_t fault=open_alias(f,fault_alias,sizeof fault_alias);
     uint64_t tx=begin(f,fault);
-    command(f,tx,18);
-    verify(f,tx,18,true);
-    verify(f,ro,18,false);
+    command(f,tx,id);
+    verify(f,tx,id,true);
+    verify(f,ro,id,false);
 
-    /* Arm on the one live transaction connection before submitting COMMIT.
-       The relay forwards the command unchanged and withholds peer bytes. */
-    relay_control('A');
+    /* Arm on the live transaction before COMMIT. A drops replies only;
+       B accepts client bytes but never forwards them to the server.
+       Local send completion cannot establish remote execution. */
+    relay_control(committed?'A':'B');
     unsigned before=f->native_commits;
     uint64_t op=issue(f,TW_DB_COMMIT,tx,NULL,0);
     receipt(&f->instance,op,TW_DB_OUTCOME_UNKNOWN,0);
@@ -336,8 +338,9 @@ static uint64_t qualify_lost_commit(fixture *f,uint64_t sql,uint64_t ro) {
     assert(submit(&f->instance,TW_DB_COMMIT,tx,NULL,0,TW_DB_WRONG_STATE)==0);
     assert(submit(&f->instance,TW_DB_ROLLBACK,tx,NULL,0,TW_DB_WRONG_STATE)==0);
     assert(submit(&f->instance,TW_DB_QUERY,tx,get,sizeof get,TW_DB_WRONG_STATE)==0);
-    /* A known durable effect is not permission to synthesize SUCCESS or replay. */
-    verify(f,ro,18,true);
+    /* Neither external outcome permits the guest to synthesize a receipt
+       or replay the uncertain command. */
+    verify(f,ro,id,committed);
     close_ok(f,tx,TW_DB_CLOSE);
     assert(submit(&f->instance,TW_DB_COMMIT,tx,NULL,0,TW_DB_INVALID_HANDLE)==0);
     assert(submit(&f->instance,TW_DB_QUERY,fault,get,sizeof get,TW_DB_WRONG_STATE)==0);
@@ -347,10 +350,21 @@ static uint64_t qualify_lost_commit(fixture *f,uint64_t sql,uint64_t ro) {
        explicit COMMIT_UNKNOWN cleanup path, not another rollback attempt. */
     relay_control('V');
     assert(f->native_commits==before+1);
-    verify(f,ro,18,true);
+    verify(f,ro,id,committed);
     uint64_t reopened=open_alias(f,mysql_alias,sizeof mysql_alias);
     assert(reopened!=sql&&reopened!=fault);
-    verify(f,reopened,18,true);
+    verify(f,reopened,id,committed);
+    if(!committed) {
+        /* INSERT of the same primary key on a fresh native transaction
+           requires the abandoned server-side transaction to release its
+           unique-key lock. Roll it back to preserve the independent oracle. */
+        uint64_t fresh=begin(f,reopened);
+        command(f,fresh,id);
+        verify(f,fresh,id,true);
+        verify(f,ro,id,false);
+        close_ok(f,fresh,TW_DB_ROLLBACK);
+        verify(f,ro,id,false);
+    }
     return reopened;
 }
 
@@ -442,7 +456,8 @@ int main(void) {
     verify(&f,ro,12,false);
     ro=qualify_commit_cancellation(&f,sql,ro);
     ro=qualify_read_timeout(&f,sql,ro);
-    sql=qualify_lost_commit(&f,sql,ro);
+    sql=qualify_commit_loss(&f,sql,ro,18,true);
+    sql=qualify_commit_loss(&f,sql,ro,19,false);
     /* A server duplicate-key error cannot be replayed as successful work. */
     op=issue(&f,TW_DB_EXECUTE,sql,put,sizeof put);
     receipt(&f.instance,op,TW_DB_OUTCOME_UNKNOWN,0);single(&f.instance,DROP,op,TW_DB_OK);
