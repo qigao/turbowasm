@@ -652,6 +652,44 @@ binary values. No new CI profile or test project. The adapter remains
 private; MySQL/Redis, hard interruption, full fault qualification and
 installed guest/host SDK remain separate gates.
 
+### M2 remaining acceptance review
+
+The v0.4.0 contract, using TurboDB v0.1.9, bounds admission, retained
+operations, connections, transactions, cursors and materialized results.
+The SQLite worker serializes synchronous ORM calls off the Wasm owner.
+Guest work checks the operation deadline and cancellation flag before
+entering synchronous execution. Once a synchronous call has entered ORM,
+its worker must wait for it to return before publishing a receipt or
+draining the lane.
+`busy_timeout_ms` limits SQLite lock waits. It cannot bound the execution
+of a statement or the wall-clock duration of shutdown. A hard interruption
+guarantee is outside the released contract. It would need an upstream ORM
+ownership and interruption contract that covers races with completion and
+close and preserves the effects reported by the driver.
+
+A successful BEGIN holds a transaction slot until commit, rollback or
+checked cleanup. An idle transaction has no active worker operation whose
+deadline could retire it, so transaction age and lock retention can exceed
+any single operation deadline. A maximum transaction lifetime is outside
+the released contract. Adding one would require host-owned expiry on the
+database lane, ordering with cursor closure and in-flight work, and explicit
+guest-visible outcomes when expiry races with COMMIT. A released host
+should assume that rollback on teardown depends on the lane returning.
+
+The SQLite interpreter and MIR CTests exercise two simultaneous Core
+instances with independent grants, workers and actual database files. They
+check mutual alias denial, the rejection of foreign handle values absent
+from the local table, file isolation, connection capacity and real native
+open failure against an absent file. After the host creates the file, an
+explicit new open reuses the capacity and a fresh trusted connection
+verifies the committed rows in each file. Core token numbers are local to
+their bridge and can coincide across instances. Existing SQLite tests
+cover duplicate-key failure, deferred foreign-key failure at COMMIT,
+no replay and shutdown rollback. The shared worker tests cover queued
+cancellation and drain. Entered-call preemption, a hard transaction
+watchdog and injection of OS-level I/O or rollback failure remain outside
+this qualification. Keep Android qualification at cross-build/install.
+
 ## 15. M3a common native ORM provider and real MySQL TLS qualification (#443)
 
 Replace the private SQLite-only provider with database_orm.{h,c}; no legacy
@@ -1531,3 +1569,86 @@ Standard componentization must not be inferred from the hand-encoded fixtures. U
 Pinned wit-component uses ordinary Core shim functions in inline instance exports and an imported table for fixup when a lower needs guest memory. Extend the existing named-function linker entries to represent either a native host callback or an exact borrowed Core function provider/index. Bind both namespace exports and named aliases through one existing guest function signature/store validation path. No host trampoline, special shim recognizer, synthetic Component transformation or fallback. Core table import continues through existing define_instance and existing table linkage.
 
 The guest Core program is handwritten WAT, not generated C/Rust bindings. The Component itself is generated directly from shipped WIT by standard wasm-tools; this is not a claim of general language-bindgen compatibility. Pinned tool download is unavailable in the local environment, so actual generation, linker build and runtime qualification await exact-head CI.
+
+## 55. M7 C Component toolchain and SQLite inventory application (#440)
+
+The [inventory guest](../examples/guest/database_inventory.c) uses C bindings
+generated from [the shipped WIT](../guest/wit/database.wit) and the pinned
+[WASI 0.2 wall-clock WIT](https://github.com/WebAssembly/wasi-clocks/blob/71e486b1b44a49687dbe17d5b979d6da6112c7f2/wit/wall-clock.wit).
+It reads the host clock, opens the granted `inventory` alias, writes the
+timestamp and binary payload through `item.record`, and reads both typed
+values back in two bounded pages through `item.get`. It then closes the
+cursor, commits and releases the connection. A fresh native connection
+verifies the persisted seconds, nanoseconds and exact blob.
+
+The host installs the file path, SQL templates and quotas. The fixture in
+[`database_sqlite_test.c`](../wasm/tests/database_sqlite_test.c) shows that
+configuration. The [host call loop](../wasm/tests/database_guest_test.h)
+binds the Component imports, advances the worker between waits, retires
+receipts and drains before destroying the provider. The application traps
+on a failed import or unexpected result. The host can then detach and
+drain through the existing shutdown path without replaying a write or
+COMMIT.
+
+Build from the repository root with the verified releases of
+[wit-bindgen 0.63.0](https://github.com/bytecodealliance/wit-bindgen/releases/tag/v0.63.0),
+[WASI SDK 34](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-34)
+and [wasm-tools 1.260.0](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.260.0).
+The script generates an application world that includes the shipped
+database interfaces, imports the official wall clock and adds the `run`
+export. It verifies the upstream clock WIT digest, compiles a WASI SDK
+reactor and validates the Component against that world.
+
+```bash
+bash examples/guest/build_database_inventory.sh \
+  /path/to/wasm-tools /path/to/wit-bindgen /path/to/wasi-sdk/bin/clang \
+  "$PWD/build/database-inventory"
+export TW_DB_COMPONENT_C_PATH="$PWD/build/database-inventory/client.component.wasm"
+preset=llvm-native-release-user
+cmake --preset "$preset" -DBUILD_TESTS=ON -DTURBOWASM_ENABLE_MIR_JIT=ON
+cmake --build --preset "$preset"
+ctest --preset "$preset" -R '^turbowasm_database_sqlite(_mir)?_test$' --output-on-failure --no-tests=error
+```
+
+Use the native preset with the locked SDK environment and `BUILD_TESTS=ON`.
+Use `TURBOWASM_ENABLE_MIR_JIT=ON` to include the MIR test. The existing
+Linux x64 native job builds the example and archives the bindings, exact
+Component, digests and provenance. Its existing interpreter/MIR tests use
+the generated artifact and require nine host waits, nine retired receipts
+and an empty resource table. The build tools are test and example inputs
+with pinned versions and digests. The Runtime and Database SDKs retain
+their existing dependencies and API. The separate WAT coverage still
+qualifies the minimal componentizer path. Rust toolchain qualification
+remains open for M7.
+
+### M7c and M7e composition and inventory grants
+
+The Component is instantiated through
+`turbowasm_wasi02_component_instance_create_with_host_imports`. The
+WASI 0.2 context owns the clock callback. The per-instance database bridge
+owns guest receipts and handles. Its worker owns all native SQLite
+connections and publishes completions back to the Wasm owner. The
+inventory CTests reject instantiation with either import set missing,
+check WASI context retention, and require one clock call and nine
+database waits on the same guest invocation. Destroy the call and
+instance, detach and drain database resources, then destroy the WASI
+context. No guest pointer is retained across the database wait.
+
+The inventory host grants one writable alias and two named parameterized
+statements. One connection, transaction and cursor can be live. Two
+operation slots let the next admitted call overlap retirement of the
+previous receipt. The grant caps a request at 96 bytes, a result page at
+80 bytes, a materialized result at two rows, and a request at four SQL
+parameters. The native ORM snapshot has a separate 1 KiB budget. It needs
+a five-column SQLite limit for the underlying table schema even though
+the guest query projects four columns. This is a property of the locked
+[TurboDB SQLite driver](https://github.com/qigao/turbodb/blob/v0.1.9/orm/backends/sqlite/backend.c).
+
+The application verifies `DENIED` for another alias and a statement
+outside the grant. It verifies `LIMIT` for a second connection and an
+oversized fetch, then completes the original transaction. These denials
+produce no extra native dispatch. The host sets 128 KiB module and 1 MiB
+linear memory limits and verifies module rejection just below the
+artifact's size before instantiation. These are application-host limits.
+The inventory run does not cover asynchronous WASI I/O or downstream
+process-level execution.

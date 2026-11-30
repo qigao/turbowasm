@@ -82,7 +82,7 @@ jobs:
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/build/ccache" >> "$GITHUB_ENV"
           echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
           echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
-      - name: Generate database Component from shipped WIT
+      - name: Generate WAT and C database Components from shipped WIT
         if: inputs.profile == 'linux-clang-x64' && inputs.tests
         run: |
           set -euo pipefail
@@ -90,6 +90,26 @@ jobs:
           out="$GITHUB_WORKSPACE/build/database-toolchain"
           bash cmake/ci/database-component-toolchain.sh "$tool" "$out"
           echo "TW_DB_COMPONENT_TOOLCHAIN_PATH=$out/client.component.wasm" >> "$GITHUB_ENV"
+          tools="$RUNNER_TEMP/database-c-tools"
+          mkdir -p "$tools"
+          bindgen="wit-bindgen-0.63.0-x86_64-linux"
+          wasi="wasi-sdk-34.0-x86_64-linux"
+          curl --fail --location --output "$tools/$bindgen.tar.gz" \
+            "https://github.com/bytecodealliance/wit-bindgen/releases/download/v0.63.0/$bindgen.tar.gz"
+          curl --fail --location --output "$tools/$wasi.tar.gz" \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$wasi.tar.gz"
+          (
+            cd "$tools"
+            sha256sum --check <<EOF
+          bf4efe883ab70d34a4740253911dda20caf895d58a003af58369506b04684cbe  $bindgen.tar.gz
+          b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $wasi.tar.gz
+          EOF
+            tar -xzf "$bindgen.tar.gz"
+            tar -xzf "$wasi.tar.gz"
+          )
+          bash examples/guest/build_database_inventory.sh "$tool" "$tools/$bindgen/wit-bindgen" \
+            "$tools/$wasi/bin/clang" "$out/c-inventory"
+          echo "TW_DB_COMPONENT_C_PATH=$out/c-inventory/client.component.wasm" >> "$GITHUB_ENV"
       - name: Configure complete graph
         run: |
           set -euo pipefail

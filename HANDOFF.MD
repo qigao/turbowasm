@@ -1,5 +1,25 @@
 # Build troubleshooting
 
+## Windows x64 locked SDK and database Component verification
+
+The split-SDK restore can finish downloading packages and still fail at
+vcpkg-cache release resolution if its process lacks `GH_TOKEN` or
+`GITHUB_TOKEN`. With GitHub CLI already authenticated, use
+`$env:GH_TOKEN = gh auth token` in the restore process without printing
+the value. Use the locked restore in a fresh build location and load the
+SDK and compiler roots written to `GITHUB_ENV` and `GITHUB_PATH` before
+`cmake --fresh --preset llvm-mingw-x64-release-user`. The matching
+Windows x64 SDKs, compiler and vcpkg cache qualified 248 CTests, including
+SQLite interpreter and MIR with both generated Component fixtures.
+
+The TurboDB 0.1.9 SQLite driver uses the ORM `max_columns` setting for
+`SQLITE_LIMIT_COLUMN` during schema parsing. The inventory Component's
+four-column query opened a five-column table and the lower setting
+returned `OUTCOME_UNKNOWN` on the first write. Set the native limit to
+cover the actual schema, then keep the guest result bounded by its
+named projection, page bytes and row policy. The composed inventory
+passes both SQLite CTests with the native limit set to five.
+
 ## Slate 0.1.14 and the split SDKs
 
 - The Windows LLVM-MinGW preset reads SDK paths from `.env`. The candidate's
