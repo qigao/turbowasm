@@ -221,6 +221,7 @@ static inline void qualify_c_guest(const tw_db_policy *grants,const tw_db_capaci
 #ifdef TW_DB_TEST_COMPONENT
 #include "database_component.h"
 #include "component_api_internal.h"
+#include "wasi02.h"
 #ifdef TW_DB_TEST_MIR
 #include "instance_internal.h"
 #include "jit/mir_backend.h"
@@ -245,9 +246,10 @@ static inline unsigned component_retire_receipts(tw_db_bridge *bridge,const tw_d
         assert(++retired<=limits->operations);
     }
 }
-static inline void qualify_component_guest(const tw_db_policy *grants,const tw_db_capacity *limits,
+static inline void qualify_component_guest_with_wasi(const tw_db_policy *grants,const tw_db_capacity *limits,
     const tw_db_native_config *composition,const uint8_t *bytes,size_t length,
-    const char *entry,unsigned expected_parks,unsigned expected_failed) {
+    const char *entry,unsigned expected_parks,unsigned expected_failed,turbowasm_wasi02 *wasi,
+    const turbowasm_runtime_config *runtime_config) {
     tw_db_native native={0};tw_db_worker worker={0};tw_db_bridge bridge={0};tw_db_dispatch dispatch={0};
     const tw_db_worker_config wc={limits->operations,limits->result_bytes,16384,UINT64_C(30000000000),tw_db_native_step,&native};
     assert(tw_db_native_init(&native,grants,composition)==TW_DB_OK);
@@ -256,10 +258,29 @@ static inline void qualify_component_guest(const tw_db_policy *grants,const tw_d
     turbowasm_component component={0};turbowasm_component_instance instance={0};
     turbowasm_component_host_imports imports={0};
     assert(tw_db_component_imports(&bridge,&imports)==TW_DB_OK);
-    turbowasm_status status=turbowasm_component_load_borrowed(&component,bytes,length);
+    turbowasm_status status=turbowasm_component_load_borrowed_with_config(
+        &component,bytes,length,runtime_config);
     if(status!=TURBOWASM_OK)fprintf(stderr,"Database Component load failed: %d\n",(int)status);
     assert(status==TURBOWASM_OK);
-    status=turbowasm_component_instance_create_with_host_imports(&instance,&component,&imports,1);
+#ifdef TW_DB_COMPONENT_C_PATH
+    if(wasi) {
+        assert(turbowasm_component_instance_create_with_host_imports(
+            &instance,&component,&imports,1)==TURBOWASM_LINK_ERROR);
+        assert(!instance.impl);
+        status=turbowasm_wasi02_component_instance_create(&instance,&component,wasi);
+        if(status!=TURBOWASM_UNSUPPORTED)
+            fprintf(stderr,"WASI02 without database resource bindings returned %d\n",(int)status);
+        assert(status==TURBOWASM_UNSUPPORTED);
+        assert(!instance.impl);
+        status=turbowasm_wasi02_component_instance_create_with_host_imports(
+            &instance,&component,wasi,&imports,1);
+        if(status==TURBOWASM_OK)assert(turbowasm_wasi02_destroy(wasi)==TURBOWASM_INVALID_ARGUMENT);
+    } else
+#endif
+    {
+        assert(!wasi);
+        status=turbowasm_component_instance_create_with_host_imports(&instance,&component,&imports,1);
+    }
     if(status!=TURBOWASM_OK)fprintf(stderr,"Database Component link failed: %d\n",(int)status);
     assert(status==TURBOWASM_OK);
     turbowasm_component_instance_public_impl *impl=instance.impl;
@@ -288,10 +309,13 @@ static inline void qualify_component_guest(const tw_db_policy *grants,const tw_d
     }
     if(status!=TURBOWASM_OK)fprintf(stderr,"Database Component %s failed after %u waits: %d trap=%d\n",
         entry,parks,(int)status,(int)turbowasm_component_call_trap(&call));
-    assert(status==TURBOWASM_OK&&parks==expected_parks&&turbowasm_component_call_result_count(&call)==1);
+    assert(status==TURBOWASM_OK&&turbowasm_component_call_result_count(&call)==1);
     turbowasm_component_host_value value={0};
     assert(turbowasm_component_call_take_result(&call,&value)==TURBOWASM_OK&&
-        value.kind==TURBOWASM_COMPONENT_HOST_U32&&value.as.u32==1);
+        value.kind==TURBOWASM_COMPONENT_HOST_U32);
+    if(value.as.u32!=1)fprintf(stderr,"Database Component %s returned %u after %u waits\n",
+        entry,value.as.u32,parks);
+    assert(value.as.u32==1&&parks==expected_parks);
     assert(turbowasm_component_host_value_destroy(&value)==TURBOWASM_OK);
     assert(tw_db_component_destroy_call(&bridge,&call)==TW_DB_OK);
     retired+=component_retire_receipts(&bridge,limits,&failed,expected_failed);
@@ -326,6 +350,13 @@ static inline void qualify_component_guest(const tw_db_policy *grants,const tw_d
     sync_cond_destroy(&wake.cond);sync_mutex_destroy(&wake.mutex);
     fprintf(stderr,"Native database Component %s: %u real host waits, %u retired receipts (%u failed-no-effect), no remaining resource\n",
         entry,parks,retired,failed);
+}
+
+static inline void qualify_component_guest(const tw_db_policy *grants,const tw_db_capacity *limits,
+    const tw_db_native_config *composition,const uint8_t *bytes,size_t length,
+    const char *entry,unsigned expected_parks,unsigned expected_failed) {
+    qualify_component_guest_with_wasi(grants,limits,composition,bytes,length,
+        entry,expected_parks,expected_failed,NULL,NULL);
 }
 #endif
 

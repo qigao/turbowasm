@@ -357,6 +357,14 @@ c-ares storage until its real terminal. External DNS is unnecessary for wasm/tes
 CNet's [WebSocket API](../salts/cnet/include/cnet/websocket.h) remains available
 to hosts. WASI sockets 0.2.8 does not define a WebSocket interface.
 
+## C database Component example
+
+The [inventory guest](examples/guest/database_inventory.c) uses generated
+WIT bindings to read the WASI 0.2 wall clock and write a timestamped
+record to a host-authorized SQLite database. Follow
+the [build and CTest instructions](docs/DATABASE_CAPABILITY.md#55-m7-c-component-toolchain-and-sqlite-inventory-application-440)
+to compile it with the WASI SDK and run it in TurboWasm.
+
 ## Local C11 guest SDK
 
 The optional C11 guest SDK uses the local sources in `guest/metallic`. It performs

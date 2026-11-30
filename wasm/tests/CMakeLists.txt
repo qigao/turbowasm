@@ -2598,12 +2598,6 @@ if(TARGET TurboWasm::DatabaseComponent)
   target_link_libraries(turbowasm_database_sqlite_test PRIVATE TurboWasm::DatabaseComponent)
   target_include_directories(turbowasm_database_sqlite_test PRIVATE "${PROJECT_SOURCE_DIR}/wasm/src")
   target_compile_definitions(turbowasm_database_sqlite_test PRIVATE TW_DB_TEST_COMPONENT=1)
-  # The existing Linux x64 native job supplies the actual generated Component.
-  # Local/non-toolchain profiles still run the checked-in native fixture.
-  if(DEFINED ENV{TW_DB_COMPONENT_TOOLCHAIN_PATH})
-    target_compile_definitions(turbowasm_database_sqlite_test PRIVATE
-      TW_DB_COMPONENT_TOOLCHAIN_PATH="$ENV{TW_DB_COMPONENT_TOOLCHAIN_PATH}")
-  endif()
 endif()
 target_compile_features(turbowasm_database_sqlite_test PRIVATE c_std_11)
 add_test(NAME turbowasm_database_sqlite_test COMMAND turbowasm_database_sqlite_test)
@@ -2616,15 +2610,25 @@ if(TURBOWASM_ENABLE_MIR_JIT)
   if(TARGET TurboWasm::DatabaseComponent)
     target_link_libraries(turbowasm_database_sqlite_mir_test PRIVATE TurboWasm::DatabaseComponent)
     target_compile_definitions(turbowasm_database_sqlite_mir_test PRIVATE TW_DB_TEST_COMPONENT=1)
-    if(DEFINED ENV{TW_DB_COMPONENT_TOOLCHAIN_PATH})
-      target_compile_definitions(turbowasm_database_sqlite_mir_test PRIVATE
-        TW_DB_COMPONENT_TOOLCHAIN_PATH="$ENV{TW_DB_COMPONENT_TOOLCHAIN_PATH}")
-    endif()
   endif()
   target_compile_features(turbowasm_database_sqlite_mir_test PRIVATE c_std_11)
   add_test(NAME turbowasm_database_sqlite_mir_test COMMAND turbowasm_database_sqlite_mir_test)
   set_tests_properties(turbowasm_database_sqlite_mir_test PROPERTIES TIMEOUT 90)
 endif()
+
+# Linux x64 CI supplies the generated Components to both runtime tests.
+foreach(db_sqlite_test IN ITEMS turbowasm_database_sqlite_test turbowasm_database_sqlite_mir_test)
+  if(TARGET ${db_sqlite_test} AND TARGET TurboWasm::DatabaseComponent)
+    foreach(db_fixture IN ITEMS TW_DB_COMPONENT_TOOLCHAIN_PATH TW_DB_COMPONENT_C_PATH)
+      if(DEFINED ENV{${db_fixture}})
+        target_compile_definitions(${db_sqlite_test} PRIVATE "${db_fixture}=\"$ENV{${db_fixture}}\"")
+      endif()
+    endforeach()
+    if(DEFINED ENV{TW_DB_COMPONENT_C_PATH})
+      target_link_libraries(${db_sqlite_test} PRIVATE TurboWasm::WASI02)
+    endif()
+  endif()
+endforeach()
 
 # Compile the actual source SDK and ordinary C guest on Linux x64, then run
 # them through the existing SQLite and mixed live interpreter/MIR CTests. The other

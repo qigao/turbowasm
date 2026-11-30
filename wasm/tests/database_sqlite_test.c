@@ -47,6 +47,9 @@ static const uint8_t readonly[]={8,0,0,0,'r','e','a','d','o','n','l','y'};
 static const uint8_t put[]={8,0,0,0,'i','t','e','m','.','p','u','t',2,0,0,0,
     TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0,TW_DB_BLOB,4,0,0,0,0,0xff,0x61,0};
 static const uint8_t payload[]={0,0xff,0x61,0};
+static const int64_t inventory_id=23;
+static const int64_t inventory_seconds=INT64_C(1795996800);
+static const uint32_t inventory_nanos=UINT32_C(123456789);
 static const uint8_t get_query[]={8,0,0,0,'i','t','e','m','.','g','e','t',1,0,0,0,
     TW_DB_I64,8,0,0,0,7,0,0,0,0,0,0,0};
 static const uint8_t large_query[]={10,0,0,0,'i','t','e','m','.','l','a','r','g','e',0,0,0,0};
@@ -103,7 +106,9 @@ static DLL_DIRECTORY_COOKIE add_runtime_bin(const char *variable,const char *tar
 
 /* Trusted host setup and post-join persistence verification. Neither the SQL
  * strings nor the filesystem paths are supplied by a guest. */
-static void host_database(const char *driver,const char *filename,bool setup,uint64_t expected_rows) {
+static void host_database(const char *driver,const char *filename,
+    const int64_t *expected_ids,uint64_t expected_rows) {
+    const bool setup=expected_ids==NULL;
     orm_error_t error;orm_error_init(&error);
     orm_runtime_config_t cfg;orm_runtime_config_init(&cfg);
     orm_runtime_t *rt=NULL;
@@ -124,18 +129,22 @@ static void host_database(const char *driver,const char *filename,bool setup,uin
     assert(orm_runtime_connect(rt,&connect,&db,&error)==ORM_STATUS_OK);
     orm_query_t *q=NULL;orm_result_t *result=NULL;
     const char *sql=setup?"CREATE TABLE items(id INTEGER PRIMARY KEY,payload BLOB NOT NULL,"
-        "parent_id INTEGER REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED)":
-        "SELECT id,payload FROM items ORDER BY id";
+        "parent_id INTEGER REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED,"
+        "recorded_seconds INTEGER NOT NULL DEFAULT 0,recorded_nanos INTEGER NOT NULL DEFAULT 0)":
+        "SELECT id,payload,recorded_seconds,recorded_nanos FROM items ORDER BY id";
     assert(orm_raw(db,orm_view(sql),&q,&error)==ORM_STATUS_OK);
     assert(orm_query_execute(q,&result,&error)==ORM_STATUS_OK);
     if(!setup) {
-        uint64_t rows=0;int64_t id=0;orm_blob_t blob={0};
+        uint64_t rows=0;int64_t id=0,seconds=0,nanos=0;orm_blob_t blob={0};
         assert(orm_result_row_count(result,&rows,&error)==ORM_STATUS_OK&&rows==expected_rows);
-        const int64_t ids[]={7,11,17};
         for(uint64_t row=0;row<rows;++row) {
-            assert(orm_result_get_int64(result,row,0,&id,&error)==ORM_STATUS_OK&&id==ids[row]);
+            assert(orm_result_get_int64(result,row,0,&id,&error)==ORM_STATUS_OK&&id==expected_ids[row]);
             assert(orm_result_get_blob(result,row,1,&blob,&error)==ORM_STATUS_OK&&
                 blob.size==sizeof payload&&memcmp(blob.data,payload,sizeof payload)==0);
+            assert(orm_result_get_int64(result,row,2,&seconds,&error)==ORM_STATUS_OK&&
+                seconds==(id==inventory_id?inventory_seconds:0));
+            assert(orm_result_get_int64(result,row,3,&nanos,&error)==ORM_STATUS_OK&&
+                nanos==(id==inventory_id?inventory_nanos:0));
         }
     }
     orm_result_destroy(result);
@@ -172,9 +181,139 @@ static uint64_t select_id(tw_db_bridge *bridge,tw_db_worker *worker,wake_signal 
     return take(instance,op);
 }
 
+static void qualify_independent_alias(const turbowasm_module *module,
+    turbowasm_instance *first,uint64_t first_db,const tw_db_orm_config *primary,
+    const char *filename) {
+    const uint8_t other[]={5,0,0,0,'o','t','h','e','r'};
+    tw_db_alias alias=aliases[0];alias.name="other";
+    const tw_db_policy grants={policy.limits,&alias,1};
+    tw_db_orm_alias file=*primary->aliases[0];file.source.filename=filename;
+    const tw_db_orm_alias *const bindings[]={&file};
+    tw_db_orm_config config=*primary;
+    config.aliases=bindings;config.alias_count=1;config.connections=1;
+    const tw_db_native_config composition={.sqlite=&config,.host_bytes=1024};
+    tw_db_capacity limit=cap;limit.connections=1;
+    tw_db_native native={0};tw_db_worker worker={0};tw_db_bridge bridge={0};
+    tw_db_dispatch dispatch={0};
+    const tw_db_worker_config wc={limit.operations,limit.result_bytes,16384,
+        UINT64_C(30000000000),tw_db_native_step,&native};
+    assert(tw_db_native_init(&native,&grants,&composition)==TW_DB_OK);
+    assert(tw_db_worker_init(&worker,&bridge,&wc,&dispatch)==TW_DB_OK);
+    assert(tw_db_bridge_init(&bridge,&grants,&limit,&dispatch)==TW_DB_OK);
+    turbowasm_linker linker={0};turbowasm_instance instance={0};
+    assert(turbowasm_linker_init(&linker)==TURBOWASM_OK);
+    assert(tw_db_bridge_define(&bridge,&linker)==TURBOWASM_OK);
+    assert(turbowasm_instance_create_linked(&instance,module,&linker)==TURBOWASM_OK);
+#ifdef TW_DB_TEST_MIR
+    turbowasm_jit_backend jit={0};
+    assert(turbowasm_mir_backend_create(&jit)==TURBOWASM_OK);
+    assert(turbowasm_jit_instance_attach_backend(instance.impl,&jit,1)==TURBOWASM_OK);
+#endif
+    assert(tw_db_bridge_bind(&bridge,&instance)==TW_DB_OK);
+    wake_signal wake={0};sync_mutex_init(&wake.mutex);sync_cond_init(&wake.cond);
+
+    submit(first,TW_DB_OPEN_SQL,0,other,sizeof other,TW_DB_DENIED);
+    submit(&instance,TW_DB_OPEN_SQL,0,local,sizeof local,TW_DB_DENIED);
+    submit(&instance,TW_DB_QUERY,first_db,get_query,sizeof get_query,TW_DB_INVALID_HANDLE);
+
+    /* The granted file is absent. Native read/write open cannot create it. */
+    uint64_t op=submit(&instance,TW_DB_OPEN_SQL,0,other,sizeof other,TW_DB_OK);
+    settle(&bridge,&worker,&wake,&instance,op);
+    receipt(&instance,op,TW_DB_FAILED_NO_EFFECT,0);
+    single(&instance,DROP,op,TW_DB_OK);
+    FILE *absent=fopen(filename,"rb");
+    assert(!absent);
+    host_database(primary->driver_path,filename,NULL,0);
+    op=submit(&instance,TW_DB_OPEN_SQL,0,other,sizeof other,TW_DB_OK);
+    settle(&bridge,&worker,&wake,&instance,op);
+    uint64_t db=take(&instance,op);
+    submit(first,TW_DB_QUERY,db,get_query,sizeof get_query,TW_DB_INVALID_HANDLE);
+    submit(&instance,TW_DB_OPEN_SQL,0,other,sizeof other,TW_DB_LIMIT);
+
+    uint64_t cursor=select_id(&bridge,&worker,&wake,&instance,db,7,false);
+    finish_ok(&bridge,&worker,&wake,&instance,cursor,TW_DB_CLOSE);
+    write_id(&bridge,&worker,&wake,&instance,db,21);
+    finish_ok(&bridge,&worker,&wake,&instance,db,TW_DB_CLOSE);
+    tw_db_bridge_stop(&bridge);
+    turbowasm_instance_destroy(&instance);turbowasm_linker_destroy(&linker);
+    assert(tw_db_bridge_detach(&bridge)==TW_DB_OK);
+    tw_db_shutdown_action action={0};
+    assert(tw_db_bridge_shutdown_step(&bridge,&action)==TW_DB_OK&&action.kind==TW_DB_SHUTDOWN_DONE);
+    assert(tw_db_worker_destroy(&worker)==TW_DB_OK);
+    assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK);
+    assert(tw_db_native_destroy(&native)==TW_DB_OK);
+    sync_cond_destroy(&wake.cond);sync_mutex_destroy(&wake.mutex);
+    const int64_t expected[]={21};
+    host_database(primary->driver_path,filename,expected,1);
+    assert(remove(filename)==0);
+}
+
+#if defined(TW_DB_TEST_COMPONENT) && (defined(TW_DB_COMPONENT_TOOLCHAIN_PATH) || defined(TW_DB_COMPONENT_C_PATH))
+static uint8_t *read_component_file(const char *path,size_t *out_size) {
+    FILE *client=fopen(path,"rb");assert(client);
+    assert(fseek(client,0,SEEK_END)==0);long length=ftell(client);assert(length>0);
+    assert(fseek(client,0,SEEK_SET)==0);
+    uint8_t *bytes=malloc((size_t)length);assert(bytes);
+    assert(fread(bytes,1,(size_t)length,client)==(size_t)length);assert(fclose(client)==0);
+    *out_size=(size_t)length;
+    return bytes;
+}
+#endif
+
+#ifdef TW_DB_COMPONENT_C_PATH
+static turbowasm_status inventory_wall_clock(void *context,uint64_t *seconds,uint32_t *nanos) {
+    unsigned *calls=context;
+    ++*calls;
+    *seconds=(uint64_t)inventory_seconds;
+    *nanos=inventory_nanos;
+    return TURBOWASM_OK;
+}
+
+static void qualify_inventory_component(const char *path,const char *driver,const char *filename) {
+    const uint32_t parameters[]={TW_DB_MASK(TW_DB_I64),TW_DB_MASK(TW_DB_BLOB),
+        TW_DB_MASK(TW_DB_I64),TW_DB_MASK(TW_DB_I64)};
+    const tw_db_template templates[]={
+        {"item.record",TW_DB_MASK(TW_DB_EXECUTE),parameters,4},
+        {"item.get",TW_DB_MASK(TW_DB_QUERY),parameters,1}
+    };
+    const char *const sql[]={
+        "INSERT INTO items(id,payload,recorded_seconds,recorded_nanos) VALUES(?1,?2,?3,?4)",
+        "SELECT items.id+offsets.n AS id,payload,recorded_seconds,recorded_nanos FROM items "
+        "CROSS JOIN (SELECT 0 AS n UNION ALL SELECT 1) AS offsets "
+        "WHERE items.id=?1 ORDER BY offsets.n"
+    };
+    const tw_db_alias alias={"inventory",TW_DB_SQL,TW_DB_MASK(TW_DB_ISOLATION_DEFAULT),0,templates,2};
+    const tw_db_policy grants={{96,16,8,4,0,2},&alias,1};
+    const tw_db_capacity capacity={1,1,1,2,80,16384};
+    const tw_db_orm_alias file={.statements=sql,.statement_count=2,.source.filename=filename};
+    const tw_db_orm_alias *const bindings[]={&file};
+    /* SQLite also applies the column limit when reading the table schema. */
+    const tw_db_orm_config orm={TW_DB_ORM_SQLITE,driver,bindings,1,1,1,1,16384,
+        1000,5,256,96,1024};
+    const tw_db_native_config composition={.sqlite=&orm,.host_bytes=1024};
+    const turbowasm_runtime_config runtime={.limits={
+        .max_module_bytes=128*1024,.max_linear_memory_bytes=1024*1024}};
+    unsigned clock_calls=0;
+    const turbowasm_wasi02_config config={.provider={
+        .context=&clock_calls,.wall_clock_now=inventory_wall_clock}};
+    turbowasm_wasi02 wasi={0};
+    assert(turbowasm_wasi02_init(&wasi,&config,&runtime)==TURBOWASM_OK);
+    size_t size=0;
+    uint8_t *bytes=read_component_file(path,&size);
+    const turbowasm_runtime_config too_small={.limits={.max_module_bytes=size-1}};
+    turbowasm_component rejected={0};
+    assert(turbowasm_component_load_borrowed_with_config(&rejected,bytes,size,&too_small)==
+        TURBOWASM_OUT_OF_MEMORY&&!rejected.impl);
+    qualify_component_guest_with_wasi(&grants,&capacity,&composition,bytes,size,"run",9,0,&wasi,&runtime);
+    assert(clock_calls==1);
+    assert(turbowasm_wasi02_destroy(&wasi)==TURBOWASM_OK);
+    free(bytes);
+}
+#endif
+
 int main(void) {
     const char *root=getenv("TURBODB_ROOT");assert(root&&*root);
-    char driver[4096],cwd[4096],filename[4096];
+    char driver[4096],cwd[4096],filename[4096],other_filename[4096];
 #ifdef _WIN32
     assert(_getcwd(cwd,sizeof cwd)!=NULL);
     const char *suffix=".dll";
@@ -186,6 +325,8 @@ int main(void) {
     assert(n>0&&(size_t)n<sizeof driver);
     n=snprintf(filename,sizeof filename,"%s/turbowasm-db-%d.sqlite",cwd,process_id());
     assert(n>0&&(size_t)n<sizeof filename);
+    n=snprintf(other_filename,sizeof other_filename,"%s/turbowasm-db-other-%d.sqlite",cwd,process_id());
+    assert(n>0&&(size_t)n<sizeof other_filename);
 #ifdef _WIN32
     const char *triplet=getenv("VCPKG_TARGET_TRIPLET");
     assert(triplet&&*triplet);
@@ -201,7 +342,7 @@ int main(void) {
         add_runtime_bin("VCPKG_INSTALLED_DIR",triplet)
     };
 #endif
-    host_database(driver,filename,true,0);
+    host_database(driver,filename,NULL,0);
 
     const char *select_sql=
         "SELECT items.id+offsets.n AS id,payload,NULL AS n,X'' AS empty_blob,"
@@ -262,6 +403,10 @@ int main(void) {
         call(&instance,GET,&a,1,&v,1);assert(v.as.i32==(i==0?1:0));
     }
     single(&instance,DROP,op,TW_DB_OK);
+
+    qualify_independent_alias(&module,&instance,db,&native_config,other_filename);
+    uint64_t other_cursor=select_id(&bridge,&worker,&wake,&instance,db,21,false);
+    finish_ok(&bridge,&worker,&wake,&instance,other_cursor,TW_DB_CLOSE);
 
     op=submit(&instance,TW_DB_OPEN_SQL,0,readonly,sizeof readonly,TW_DB_OK);
     settle(&bridge,&worker,&wake,&instance,op);receipt(&instance,op,TW_DB_SUCCESS,0);
@@ -433,7 +578,8 @@ int main(void) {
     assert(tw_db_bridge_destroy(&bridge)==TW_DB_OK);
     assert(tw_db_native_destroy(&sqlite)==TW_DB_OK);
     sync_cond_destroy(&wake.cond);sync_mutex_destroy(&wake.mutex);
-    host_database(driver,filename,false,2);
+    const int64_t expected[]={7,11,17,23};
+    host_database(driver,filename,expected,2);
 #ifdef TW_DB_C_GUEST_PATH
     qualify_c_guest(&policy,&cap,&composition,"qualify_database",5);
 #endif
@@ -442,18 +588,17 @@ int main(void) {
         sizeof database_component_sqlite_bytes,"run",17,0);
     /* A fresh trusted connection after native join proves commit persisted
        and both explicit rollback and the original Core shutdown rollback did not. */
-    host_database(driver,filename,false,3);
+    host_database(driver,filename,expected,3);
 #ifdef TW_DB_COMPONENT_TOOLCHAIN_PATH
-    /* Execute the unmodified component emitted by the pinned toolchain from
-       the installed-source WIT, not the hand-encoded regression. */
-    FILE *client=fopen(TW_DB_COMPONENT_TOOLCHAIN_PATH,"rb");assert(client);
-    assert(fseek(client,0,SEEK_END)==0);long length=ftell(client);assert(length>0);
-    assert(fseek(client,0,SEEK_SET)==0);
-    uint8_t *bytes=malloc((size_t)length);assert(bytes);
-    assert(fread(bytes,1,(size_t)length,client)==(size_t)length);assert(fclose(client)==0);
-    qualify_component_guest(&policy,&cap,&composition,bytes,(size_t)length,"run",6,0);
+    size_t size=0;
+    uint8_t *bytes=read_component_file(TW_DB_COMPONENT_TOOLCHAIN_PATH,&size);
+    qualify_component_guest(&policy,&cap,&composition,bytes,size,"run",6,0);
     free(bytes);
-    host_database(driver,filename,false,3);
+    host_database(driver,filename,expected,3);
+#endif
+#ifdef TW_DB_COMPONENT_C_PATH
+    qualify_inventory_component(TW_DB_COMPONENT_C_PATH,driver,filename);
+    host_database(driver,filename,expected,4);
 #endif
 #endif
     assert(remove(filename)==0);
