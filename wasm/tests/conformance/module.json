@@ -2,10 +2,11 @@
   "targets": {
     "turbowasm_conformance_driver": {
       "kind": "header_only",
+      "when": { "config": ["conformance", "core3"] },
       "test": {
         "tool": "python",
         "args": ["$moduledir/test_run_core.py"],
-        "labels": ["conformance"]
+        "labels": ["conformance", "driver"]
       }
     },
     "turbowasm_spec_runner": {
@@ -20,7 +21,10 @@
       "private": {
         "includeDirs": ["../../src"],
         "deps": ["turbowasm", "saltsbase_core"]
-      }
+      },
+      "variants": [
+        { "when": { "os": "windows" }, "private": { "linkFlags": ["-Wl,--stack,8388608"] } }
+      ]
     },
     "turbowasm_spec_runner_mir": {
       "kind": "executable",
@@ -37,7 +41,10 @@
         "defines": {
           "TURBOWASM_SPEC_ENABLE_MIR": "1"
         }
-      }
+      },
+      "variants": [
+        { "when": { "os": "windows" }, "private": { "linkFlags": ["-Wl,--stack,8388608"] } }
+      ]
     },
     "turbowasm_conformance_harness": {
       "kind": "header_only",
@@ -58,7 +65,7 @@
           "--suite",
           "$moduledir/result-set-harness-smoke.txt"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "harness"]
       }
     },
     "turbowasm_conformance_core": {
@@ -80,7 +87,7 @@
           "--suite",
           "$moduledir/core-smoke.txt"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "core"]
       }
     },
     "turbowasm_conformance_mir": {
@@ -106,7 +113,7 @@
           "--require-mir",
           "--reject-runtime-unsupported"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "mir"]
       }
     },
     "turbowasm_conformance_core3": {
@@ -130,7 +137,7 @@
           "0"
         ],
         "timeout": 600,
-        "labels": ["conformance"]
+        "labels": ["conformance", "core3"]
       }
     },
     "turbowasm_conformance_core3_references": {
@@ -155,7 +162,7 @@
           "0"
         ],
         "timeout": 180,
-        "labels": ["conformance"]
+        "labels": ["conformance", "core3_references"]
       }
     },
     "turbowasm_conformance_core3-mir": {
@@ -182,7 +189,7 @@
           "--require-mir"
         ],
         "timeout": 600,
-        "labels": ["conformance"]
+        "labels": ["conformance", "core3-mir"]
       }
     },
     "turbowasm_conformance_exception-handling": {
@@ -203,7 +210,7 @@
           "${artifact:turbowasm_spec_runner}",
           "--reject-runtime-unsupported"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "exception-handling"]
       }
     },
     "turbowasm_conformance_threads": {
@@ -224,7 +231,7 @@
           "${artifact:turbowasm_spec_runner}",
           "--reject-runtime-unsupported"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "threads"]
       }
     },
     "turbowasm_conformance_tail-call": {
@@ -245,7 +252,7 @@
           "${artifact:turbowasm_spec_runner}",
           "--reject-runtime-unsupported"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "tail-call"]
       }
     },
     "turbowasm_conformance_custom-page-sizes": {
@@ -266,7 +273,7 @@
           "${artifact:turbowasm_spec_runner}",
           "--reject-runtime-unsupported"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "custom-page-sizes"]
       }
     },
     "turbowasm_conformance_memory64": {
@@ -287,7 +294,7 @@
           "${artifact:turbowasm_spec_runner}",
           "--reject-runtime-unsupported"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "memory64"]
       }
     },
     "turbowasm_conformance_extended-const": {
@@ -308,7 +315,7 @@
           "${artifact:turbowasm_spec_runner}",
           "--reject-runtime-unsupported"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "extended-const"]
       }
     },
     "turbowasm_conformance_multi-memory": {
@@ -329,7 +336,7 @@
           "${artifact:turbowasm_spec_runner}",
           "--reject-runtime-unsupported"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "multi-memory"]
       }
     },
     "turbowasm_conformance_relaxed-simd": {
@@ -350,7 +357,7 @@
           "${artifact:turbowasm_spec_runner}",
           "--reject-runtime-unsupported"
         ],
-        "labels": ["conformance"]
+        "labels": ["conformance", "relaxed-simd"]
       }
     }
   }

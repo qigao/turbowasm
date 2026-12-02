@@ -4,7 +4,7 @@
 
 The Slate `guests` preset consumes Chttp from `CHTTP_ROOT`, together with the
 SaltsBase, SaltsCNet, CMeta and SaltsUtils SDKs from `.env`. The selected
-Chttp release is 0.1.6. Chttp is Apache-2.0 licensed. Its SDK retains the full license at
+Chttp release is 0.1.8. Chttp is Apache-2.0 licensed. Its SDK retains the full license at
 `share/licenses/Chttp/LICENSE`. No Chttp source is copied into this repository.
 
 The optional `chttp-example` vcpkg feature supplies

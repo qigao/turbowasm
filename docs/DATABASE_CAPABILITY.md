@@ -1419,14 +1419,13 @@ M6a is not a released SDK or a Component database implementation. Native provide
 
 M6a #476 merged at `98ba31704393dc2d0fcee899137245edf9452f58`, exact HEAD `30a350f9de97ba8c3f50586deece28d57252b71e`, Native CI #984 8/8, Spec #574 13/13, Linux 249/249, ASan/UBSan 10/10 and both live database engines. Actual release staging installed the Core static archive, public headers and CMake export.
 
-M6b exports the existing worker as `TurboWasm::DatabaseWorker` (provider-neutral CFlow) and the single concrete composition as `TurboWasm::DatabaseNative`. Both are static, and Runtime never links either. The native component is resolved explicitly:
-
-```cmake
-find_package(TurboWasm CONFIG REQUIRED COMPONENTS DatabaseNative)
-target_link_libraries(host PRIVATE TurboWasm::DatabaseNative)
-```
-
-Set the SDK roots as required by the existing split SDK package config, including `TURBODB_ROOT` for DatabaseNative. Use the matching locked SDK family in `cmake/ci/sdk-lock.json` (currently TurboDB 0.1.9). Runtime and Core/Worker-only consumers do not resolve TurboDB through TurboWasmConfig. The native static archive links released Orm::C and TurboDB::Redis. Deploy their matched shared-library runtime dependencies and explicit SQLite/MySQL driver modules from that TurboDB SDK; use actual absolute driver module paths from the host configuration (Windows driver modules in bin/turbodb/drivers, Unix in lib/turbodb/drivers). Do not bundle credentials or guess a driver location. No new DB engine, fallback, or loader is introduced.
+Slate exports the static targets `turbowasm_database_core`,
+`turbowasm_database_worker`, `turbowasm_database_component` and
+`turbowasm_database_native`. Import the desired target's manifest from
+`share/slate/<target>/pkg.json`. The Core, Worker and Component manifests
+link no TurboDB libraries. The native archive uses the ORM and Redis
+libraries from the locked TurboDB SDK. Configure SQLite or MySQL with the
+absolute driver-module path from that SDK. [SDK lock](../ci/sdk-lock.json)
 
 Move the canonical worker and native headers to wasm/include; the ORM/Redis configuration types become part of database_native.h, while their independent backend handles and dispatch functions remain private. There is one native composition and one worker implementation. The host initializes its immutable policy/native config, initializes the native provider and worker with tw_db_native_step, initializes and defines the bridge, then links/binds the guest. Progress is owner-driven; stop admission, destroy parked execution, detach and drain the bridge, disarm the worker waitable, join/destroy the worker, then destroy the native provider and bridge according to the checked lifecycle. No synchronous destructor in guest code, implicit retry or raw credentials. All existing native and worker interpreter tests now use the public header path and formal CMake targets; MIR tests retain private JIT access only for engine qualification. Existing CTests and SDK staging are the gate, no new installed-consumer test or probe.
 
@@ -1436,7 +1435,7 @@ M6b is host SDK packaging, not a new Core ABI or a release. Guest C bindings and
 
 M6b #477 merged at `a1a8fad46396df3cbafd46f286938254e3c67271`, exact HEAD `beabd8066f68804e8f86e09e6caf0a233b0e3f5f`, Native #986 8/8 and Spec #575 13/13; Linux 249/249, ASan/UBSan 10/10, both live engines. Native SDK staging installed worker/native libraries, public headers and separate CMake export.
 
-Use one canonical numeric database_types.h for host and guest. Install a separate freestanding wasm32 source SDK at share/turbowasm/database-guest (CMake TurboWasm_DATABASE_GUEST_SDK_DIR), independent of Metallic. Compile only database_imports.c with Clang -mmultivalue -Xclang -target-abi -Xclang experimental-mv, -fno-lto and ordinary wasm32 target. Its private aggregate returns lower to the existing exact eight multi-result/scalar imports, while public C entry points use scalar results and output pointers to valid guest objects. Compile business C with the ordinary C ABI, link the binding object. No new host import or duplicate database protocol. No host pointers or credentials in guest memory. The guest is responsible for valid writable C output objects, and uses the same byte encoding and bounds; cancel and uncertain outcomes stay explicit. Memory64 and high-level typed request construction are not covered in this slice.
+Use one canonical numeric database_types.h for host and guest. Install a separate freestanding wasm32 source SDK at share/turbowasm/database-guest, independent of Metallic. Compile only database_imports.c with Clang -mmultivalue -Xclang -target-abi -Xclang experimental-mv, -fno-lto and ordinary wasm32 target. Its private aggregate returns lower to the existing exact eight multi-result/scalar imports, while public C entry points use scalar results and output pointers to valid guest objects. Compile business C with the ordinary C ABI, link the binding object. No new host import or duplicate database protocol. No host pointers or credentials in guest memory. The guest is responsible for valid writable C output objects, and uses the same byte encoding and bounds; cancel and uncertain outcomes stay explicit. Memory64 and high-level typed request construction are not covered in this slice.
 
 Linux x64 existing real SQLite interpreter/MIR tests compile the actual C source with Clang/LLD, link a no-CRT guest, execute it using the existing owner-driven bridge and worker against the committed real SQLite rows. Require five native parks, denied alias, stale cancel, query/fetch, receipt and partial binary copy, exact resource drop and clean shutdown. MIR requires compiled submit/await/read wrappers. Existing raw multi-result fixtures remain for all other native profiles; Android build-only. No new CTest target, CI job, consumer or probe. Local Clang 17/Node verified source compilation and import module/name/submit return transport; native database execution is CI-required, not yet claimed.
 
@@ -1556,7 +1555,7 @@ M6e.4a #491 merged at `e7960cb9d485da7465bc442c16fc48508c38b793`, exact HEAD `87
 
 Extend the existing Linux x64 MySQL and Redis interpreter/MIR tests, using the same Component owner runner, manager, bounded operation tables, native worker and actual service credentials. No production code, driver, CI workflow or CTest executable change. The runner now explicitly counts expected failed-no-effect receipts (zero for SQLite); no UNKNOWN or unaccounted failures accepted, and all canonical handles must be explicitly dropped with no implicit close in this gate.
 
-MySQL Component imports the SQL/operation/transaction/cursor subset. Require wrong TLS hostname rejection, then 17 real host waits including one failed-no-effect receipt, approved read-committed transactions commit id27 and rollback id28, affected rows, writer close, SELECT-only connection denies INSERT, typed metadata/row page with binary payload and NULL, absent id28 and EOF, explicit cursor/connection close. Reuse the independent server-side persistence oracle `cmake/ci/mysql-live-verify.sh`, adding id27 to the exact expected committed rows in both tables, rejecting id28 and all other unexpected rows. Existing fault-account COMMIT/ROLLBACK assertions unchanged.
+MySQL Component imports the SQL/operation/transaction/cursor subset. Require wrong TLS hostname rejection, then 17 real host waits including one failed-no-effect receipt, approved read-committed transactions commit id27 and rollback id28, affected rows, writer close, SELECT-only connection denies INSERT, typed metadata/row page with binary payload and NULL, absent id28 and EOF, explicit cursor/connection close. Reuse the independent server-side persistence oracle `ci/mysql-live-verify.sh`, adding id27 to the exact expected committed rows in both tables, rejecting id28 and all other unexpected rows. Existing fault-account COMMIT/ROLLBACK assertions unchanged.
 
 Redis Component imports operation/redis connection subset: bad ACL credentials produce failed-no-effect; 24 real host waits including that one failure, all six admitted commands, binary key/hash field/value, SET text OK, integer results, nil versus empty blob, close/reopen persisted key, delete and verify absence, read-only alias denies SET before dispatch. Uses independent instance-component namespace and removes test keys. Existing Core mixed, fault, namespace and compiled C client acceptance remains. Both fixtures are manually encoded Component binaries with shared memory and realloc, not generated from the WIT source. The full WIT parser/toolchain-produced client is still an outstanding gate. New tests have not run locally against live services; exact native CI required before claiming qualification.
 
@@ -1604,14 +1603,11 @@ bash examples/guest/build_database_inventory.sh \
   /path/to/wasm-tools /path/to/wit-bindgen /path/to/wasi-sdk/bin/clang \
   "$PWD/build/database-inventory"
 export TW_DB_COMPONENT_C_PATH="$PWD/build/database-inventory/client.component.wasm"
-preset=llvm-native-release-user
-cmake --preset "$preset" -DBUILD_TESTS=ON -DTURBOWASM_ENABLE_MIR_JIT=ON
-cmake --build --preset "$preset"
-ctest --preset "$preset" -R '^turbowasm_database_sqlite(_mir)?_test$' --output-on-failure --no-tests=error
+slate build --preset tests
+slate test --preset tests --filter turbowasm_database_sqlite
 ```
 
-Use the native preset with the locked SDK environment and `BUILD_TESTS=ON`.
-Use `TURBOWASM_ENABLE_MIR_JIT=ON` to include the MIR test. The existing
+The two SQLite tests read `TW_DB_COMPONENT_C_PATH` at runtime. The
 Linux x64 native job builds the example and archives the bindings, exact
 Component, digests and provenance. Its existing interpreter/MIR tests use
 the generated artifact and require nine host waits, nine retired receipts
@@ -1628,7 +1624,7 @@ The Component is instantiated through
 WASI 0.2 context owns the clock callback. The per-instance database bridge
 owns guest receipts and handles. Its worker owns all native SQLite
 connections and publishes completions back to the Wasm owner. The
-inventory CTests reject instantiation with either import set missing,
+inventory tests reject instantiation with either import set missing,
 check WASI context retention, and require one clock call and nine
 database waits on the same guest invocation. Destroy the call and
 instance, detach and drain database resources, then destroy the WASI

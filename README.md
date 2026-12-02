@@ -48,7 +48,7 @@ The repository currently provides:
 - caller-owned Runtime allocation plus module/allocation/linear-memory/table
   resource limits for embedded deployments;
 - C/C++ public ABI wasm/tests;
-- an installed CMake package, module-validation CLI and WASI command runner;
+- a Slate SDK, module-validation CLI and WASI command runner;
 - an optional local Metallic wasm32 guest SDK for C11 applications.
 
 The current implementation is intentionally scoped. Core shared-memory atomics,
@@ -73,8 +73,8 @@ memory64 verification passed the Linux and macOS MIR test profiles; see the
 [qualification record](wasm/tests/conformance/README.md). Windows x64 uses the shared
 `mir-jit` port revision 3, and `ci-win-user` enables the MIR test graph.
 The Component Model host API is exposed separately
-through the optional `TurboWasm::Component` façade; it does not enter the
-`TurboWasm::Runtime` public ABI. WASI 0.2 remains a separate capability layer
+through the optional `turbowasm_component` façade; it does not enter the
+`turbowasm` public ABI. WASI 0.2 remains a separate capability layer
 tracked by Runtime v2 (#301). The interpreter supports GC and all table64
 operations. MIR also lowers table.size, table.init, table.copy, elem.drop and
 table.get/set/grow/fill
@@ -159,12 +159,9 @@ then destroy the store. Function/exception references inside GC objects still
 borrow their original owner instances. All store operations use the owner thread;
 shared-memory threads do not enable shared GC execution.
 
-See the complete, installed-package-tested [GC example](examples/gc.c) and
-[store API](wasm/include/store.h). It retains a struct across instance/module
-destruction and collection. The existing `wasm/tests/installed_consumer` suite builds
-the example against the SDK selected by `TURBOWASM_ROOT`. The installed TurboWasm
-package resolves Salts only from `SALTS_ROOT`; it does not use a system SDK or
-require a `Salts_DIR` override.
+The GC example retains a struct across instance and module destruction and
+collection. Run it with `slate run --preset release --target turbowasm_gc_example`.
+[GC example](examples/gc.c) · [Store API](wasm/include/store.h)
 
 Store defaults are finite: 64 MiB of requested metadata/payload bytes, 65536
 objects, and 4096 root registrations (host roots plus active frames). Override
@@ -362,8 +359,86 @@ to hosts. WASI sockets 0.2.8 does not define a WebSocket interface.
 The [inventory guest](examples/guest/database_inventory.c) uses generated
 WIT bindings to read the WASI 0.2 wall clock and write a timestamped
 record to a host-authorized SQLite database. Follow
-the [build and CTest instructions](docs/DATABASE_CAPABILITY.md#55-m7-c-component-toolchain-and-sqlite-inventory-application-440)
+the [build and test instructions](docs/DATABASE_CAPABILITY.md#55-m7-c-component-toolchain-and-sqlite-inventory-application-440)
 to compile it with the WASI SDK and run it in TurboWasm.
+
+## C11 modules in the browser
+
+Slate builds Core WebAssembly modules that run in the browser. Both examples
+embed the compiled module in an offline page using the same loader and
+`WebAssembly.instantiate(bytes, {})`. To serve the standalone module on a
+static site, use `Content-Type: application/wasm`.
+[WebAssembly JavaScript API](https://www.w3.org/TR/wasm-js-api-2/)
+
+### Build with Metallic and CMeta
+
+Set `TURBOWASM_GUEST_LLVM_ROOT` to an LLVM 20 or later installation with
+Clang, `wasm-ld`, `llvm-ar` and `llvm-readobj`. Set
+`TURBOWASM_GUEST_CMETA_SOURCE_DIR` to the `cmeta/` directory of the CMeta
+`v0.1.12` source release, which contains `include/` and `src/`.
+
+```sh
+slate exec web-wasm-example
+```
+
+Open `out/web/index.html` directly to run the example offline. It embeds
+`out/web/point.wasm`. The example uses CMeta to reflect the fields of a
+point and invoke a typed C function that computes its length with Metallic's
+`hypot`.
+
+To build an application, build the libraries once for the selected LLVM
+installation and CMeta source, then compile each module with its explicit
+list of C11 sources and JavaScript-facing exports.
+
+```sh
+slate exec web-wasm-sdk
+slate exec web-wasm -- --source app.c --export transform --output out/web/app.wasm
+```
+
+`web-wasm-sdk` cross-compiles the 19 CMeta source files that have no SaltsBase
+dependency and builds the single-threaded Metallic archive and startup object.
+`web-wasm` links these inputs as a Core WebAssembly Reactor
+with `wasm32-unknown-unknown`. The linker checks the named exports and
+the driver rejects any host import before publishing the module. Rebuild
+the SDK when the LLVM installation or CMeta sources change.
+
+```js
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const point = instance.exports;
+point._initialize();
+point.point_length(3, 4); // 5
+```
+
+Call `_initialize()` once per instance before calling application exports.
+`point_field_size(index)` returns the field's size in bytes or `-1` for an
+invalid index. `point_length(x, y)` takes two doubles and returns the
+distance to the origin. CMeta descriptors stay inside the module.
+Operating-system calls that pull in WASI imports fail the web build.
+
+[C11 source](examples/browser/point.c) · [JavaScript caller](examples/browser/point.js)
+
+### Build a freestanding C11 module
+
+The freestanding tools use `TURBOWASM_GUEST_LLVM_ROOT` with Clang and
+`wasm-ld`. Run `slate exec browser-example` and open
+`out/browser/index.html` to try the uppercase example offline. The same
+build produces `out/browser/uppercase.wasm`.
+
+Name the JavaScript-facing exports at link time and include any required
+implementations in the C sources or linked Wasm archives.
+
+```sh
+slate fs mkdir out/browser
+slate exec browser-c11 -- path/to/module.c "-Wl,--export=your_function" -o out/browser/module.wasm
+```
+
+The example owns a 256-byte buffer per Wasm instance. JavaScript writes
+UTF-8 bytes to the exported memory and calls `uppercase(length)`
+synchronously. The function converts ASCII letters in place, returns
+`0` on success, and returns `-1` before mutation if the byte count exceeds
+capacity. JavaScript reads the result before reusing the buffer. Refresh
+borrowed views after any operation that grows Wasm memory.
+[C11 source](examples/browser/uppercase.c) · [JavaScript caller](examples/browser/uppercase.js)
 
 ## Local C11 guest SDK
 
@@ -371,8 +446,9 @@ The optional C11 guest SDK uses the local sources in `guest/metallic`. It perfor
 no Metallic download during configure or build. Origin, revision, license and
 local changes are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Build with LLVM 20+ `clang`, `llvm-ar` and `wasm-ld` on PATH and a Salts SDK providing
-`SALTS_FS_ROOT_MUTATION_VERSION` for secure rename, exclusive create and append.
+Set `TURBOWASM_GUEST_LLVM_ROOT` to an LLVM installation with Clang 20 or later,
+the WebAssembly backend, `llvm-ar` and `wasm-ld`. The HostFS guest tests use
+the Salts SDK's root-relative rename, exclusive create and append support.
 
 ```powershell
 slate build --preset guests --build-dir out/guests
@@ -489,7 +565,7 @@ The `guests` preset builds the Chttp example using `CHTTP_ROOT` and
 `SALTS_UTILS_ROOT` from `.env`.
 
 ```powershell
-slate build --preset guests --target turbowasm_http_example --build-dir out/guests
+slate build --preset guests --build-dir out/guests
 ```
 
 With a host-selected local HTTP service running, the native example can be used as:
@@ -503,36 +579,33 @@ Slate stages the SDK DLLs beside the executable.
 This command demonstrates GET-only plain HTTP. HTTPS embedders supply a host-owned Chttp
 TLS trust profile. The existing integration test starts its own loopback server.
 Its `http-guest-tests` preset requires the Chttp server-engine declarations used
-by the fixture. Chttp 0.1.6 omits these declarations from its public SDK, so this
-test currently fails to compile with the SDK selected in `.env.example`.
+by the fixture. The locked Chttp 0.1.8 SDK omits those declarations, so
+`http-guest-tests` currently fails at compile time.
 
-Slate installs the guest headers in `include/` and the threaded archive and
-command/Reactor CRTs in `threaded/lib/` beneath the guest SDK directory.
-Threaded guests require the host WASIThreads adapter. The CMake guest helpers
-select the threaded profile with `THREADS`.
+Slate installs the guest headers in `include/` and each Metallic profile's
+archive and CRTs under the guest SDK. Set `TURBOWASM_GUEST_LLVM_ROOT` to an
+LLVM installation with Clang 20 or later, the WebAssembly backend, `wasm-ld`
+and `llvm-ar`. Windows uses a separate LLVM installation for these Wasm
+tools. After installing the `guests` preset, compile a threaded command
+from the staged SDK.
 
-```cmake
-turbowasm_add_c_guest_library(worker_code THREADS SOURCES worker.c)
-turbowasm_add_c_guest(app "${CMAKE_CURRENT_SOURCE_DIR}/main.c" THREADS
-  LIBRARIES worker_code)
-turbowasm_add_c_reactor(tool THREADS SOURCES tool.c
-  EXPORTS tool_step tool_close LIBRARIES worker_code)
-# After including TurboWasmGuestCMeta.cmake:
-turbowasm_add_cmeta_guest_library(guest_cmeta /absolute/path/salts/cmeta THREADS)
+```powershell
+$sdk = "out/guest-stage/share/turbowasm/guest"
+python "$sdk/build_guest.py" --llvm-root C:/path/to/llvm guest --kind command --threaded `
+  --source main.c --crt "$sdk/threaded/lib/crt1.o" `
+  --library "$sdk/threaded/lib/metallic-threaded.a" --output app.wasm
 ```
 
-Threaded programs require library targets carrying the matching guest profile;
-mixed single/threaded targets and unannotated absolute archives are rejected.
-All objects must use the matching Clang/LTO, native TLS and standard Wasm EH/SJLJ
-configuration. The output imports shared `env.memory` (initial 1 MiB, maximum
-16 MiB), exports `wasi_thread_start`, and keeps a 256 KiB root shadow stack.
-The host supplies one shared memory provider to the entire group, calls the
-budgeted creation API, then invokes `_start` or `_initialize` once. Do not send
-these modules to the single-thread `turbowasm-run` CLI. See the
-[threaded embedding session](examples/guest/threaded_session.h) and run
-`turbowasm_threaded_reactor_example path/to/guest_threaded_counter.wasm` for a
-persistent worker example. These are embedding examples, not an installed host
-session ABI.
+For a Reactor, select `--kind reactor`, use `crt1-reactor.o` and repeat
+`--export` for each application entry. Use `--kind archive` to produce
+a library and pass it to the final link with `--library`. Compile every
+object and archive with the same guest profile, LLVM/LTO and Wasm EH/SJLJ
+settings. The single-thread profile uses `lib/metallic.a` and its own CRTs.
+
+Threaded modules import shared `env.memory` (initial 1 MiB, maximum
+16 MiB) and export `wasi_thread_start`. The host supplies shared memory
+to the group and invokes `_start` or `_initialize` once. Use the native
+threaded Reactor example for an embedding example. [Threaded session](examples/guest/threaded_session.h)
 
 The C11 thread profile provides lifecycle, plain/recursive/timed mutexes,
 conditions, once and TSS. It bounds guest child records at 32, each with a 128 KiB
@@ -558,31 +631,11 @@ need owner dispatch, continue owner progress while workers execute or drain.
 One root call is admitted at a time. Shared managed GC and pthread compatibility
 are outside this profile; CMeta reflection does not synchronize user objects.
 
-For a persistent application, use `turbowasm_add_c_reactor(tool SOURCES tool.c
-EXPORTS tool_step tool_close)`. The host calls `_initialize` once, then retains
-the instance between business calls. Initialize before any allocation or
-business call; duplicate initialization traps. Close explicitly to release
-application objects and flush output. The [counter example](examples/guest/counter.c)
-and [embedding session](examples/guest/reactor_session.h) demonstrate bounded
-calls, exclusive admission, and terminal teardown after traps or fuel exhaustion.
-Run `turbowasm_reactor_example path/to/guest_counter.wasm` for the native example.
-
-`turbowasm_add_c_guest_library(name SOURCES a.c b.c)` emits a guest archive.
-Program helpers accept `LIBRARIES` with guest library targets or absolute archive
-paths; all helpers accept `INCLUDE_DIRECTORIES` and `COMPILE_OPTIONS`. The output
-variables are `<name>_ARCHIVE` and `<name>_WASM`. Invalid arguments or native
-library targets fail configuration; missing source files fail the build.
-
-To cross-compile CMeta core from local Salts source, include
-`${TurboWasm_GUEST_SDK_DIR}/TurboWasmGuestCMeta.cmake` and call
-`turbowasm_add_cmeta_guest_library(guest_cmeta /absolute/path/salts/cmeta)`.
-Pass that guest target in `LIBRARIES` and its `cmeta/include` directory in
-`INCLUDE_DIRECTORIES`. The source needs the Wasm C11 `aligned_alloc` path in
-`cmeta/wasm/src/data.c`. Set the parent environment variable
-`TURBOWASM_GUEST_CMETA_SOURCE_DIR` before configuring a Metallic user preset to
-enable the project's CMeta guest wasm/tests. This compiles portable core sources,
-excluding CMetaNative; host SDK archives cannot be linked into Wasm. Metadata,
-function pointers and object ownership stay within the guest instance.
+For a persistent application, build a Reactor and have the host call
+`_initialize` once. Retain the instance between calls and close it explicitly
+to release application objects and flush output. The counter and embedding
+session demonstrate bounded calls and teardown after traps or fuel exhaustion.
+[Counter example](examples/guest/counter.c) · [Reactor session](examples/guest/reactor_session.h)
 
 `setjmp`/`longjmp` use LLVM SJLJ lowering and standard Wasm exception handling.
 The helpers supply compiler and LTO flags together, including the Wasm exception
@@ -659,16 +712,6 @@ a separate guest CMeta archive and runs four C11 workers through cross-TU
 metadata, checked calls, independent ObjectRef lifetimes and aligned allocation.
 Immutable descriptors are shared; the test's mutable counters and objects use
 TLS. This qualifies independent objects, not concurrent mutation of one object.
-The guest CI profiles are `ci-metallic-user` (Linux) and
-`ci-macos-metallic-user` (macOS); manual CI selects both with
-`metallic_guests=true`. Salts `2.3.0-*` remains the published SDK selector; native
-socket builds require the new IDNA DNS profile. Until that profile is published,
-use `salts_ci_run` with its qualified prerequisite SDK artifact.
-Its parent `TURBOWASM_GUEST_LLVM_ROOT` selects the guest compiler tools explicitly;
-CI supplies LLVM 21 and also enables MIR and mixed-tier guest regression.
-macOS uses AppleClang for native SDK ABI compatibility and installs LLVM/linker 21
-separately for guest compilation. Both platforms run the installed consumer suite.
-
 The guest wasm/tests also cover restartable UTF-8/UTF-16/UTF-32 conversions: split
 sequences, independent implicit state, null-input semantics, surrogate pairing,
 invalid prefixes and bounded wide-string conversion. Numeric regression uses a
@@ -685,11 +728,7 @@ The native runtime has no SaltsUtils dependency. The optional Chttp example
 uses SaltsUtils through Chttp. The Preview1 ABI plan in
 `wasm/src/wasi_preview1_adapter_plan.h` is maintained with its CMeta declarations in
 `wasm/src/wasi_preview1.c`; `turbowasm_wasi_adapter_plan_test` checks every function
-and parameter against those declarations. The external DataBind generator and
-byte-for-byte regeneration check have been removed in favor of this existing
-semantic test. Remove `TURBOWASM_QUALIFY_WASI_ADAPTER_PLAN` and
-`-WithSaltsUtils` from older build invocations; use `ci-win-user` instead of
-`ci-win-qualify-user`. No runtime or guest API changes are required.
+and parameter against those declarations.
 
 ```text
 qigao/vcpkg-cache
@@ -702,188 +741,105 @@ Salts SDK selected by package acquisition
     -> Salts::Coroutine (private resumable Runtime implementation)
     -> optional Salts::CFlow / Salts::NativeIO adapters
 
-TurboWasm::Runtime
+turbowasm
     -> Wasm decoding / validation / sandbox semantics
     -> retained typed validation metadata
     -> interpreter + restartable execution
     -> optional lazy MIR JIT
 
-TurboWasm::CFlow / TurboWasm::NativeIO
+turbowasm_cflow / turbowasm_native_io
     -> optional host scheduling / async-I/O projections
     -> do not enter the Runtime public link interface
 
-TurboWasm::WASI / WASIThreads / WASINativeIO / WASIHostFS / WASILittleFS
+turbowasm_wasi / turbowasm_wasi_threads / turbowasm_wasi_native_io / turbowasm_wasi_host_fs / turbowasm_wasi_littlefs
     -> optional host capability layers
-    -> remain separate from TurboWasm::Runtime
+    -> remain separate from turbowasm
 
-TurboWasm::Component
+turbowasm_component
     -> optional synchronous Component Model façade
     -> public component.h is opt-in and is not included by turbowasm.h
-    -> depends on TurboWasm::Runtime, never the reverse
+    -> depends on turbowasm, never the reverse
 ```
 
 TurboWasm never includes SIMDe directly and does not expose MIR types through
-the installed `TurboWasm::Runtime` target.
+the installed `turbowasm` target.
 
 ## Build
 
-Slate 0.1.14 and Ninja build the Windows x64 LLVM-MinGW graph in this checkout.
-Python runs the conformance driver tests and builds the optional Metallic SDK.
+Install Slate 0.1.21, Ninja and Python 3.12. Copy `.env.example` to `.env`
+and set the SDK roots for the selected compiler and target. Slate selects
+the native platform by default. [Slate releases](https://github.com/qigao/slates-build/releases/tag/v0.1.21)
 
-```powershell
-slate doctor --preset release
-slate build --preset release
-slate test --preset tests
-slate test --preset debug-tests
+```sh
+slate doctor --preset tests
+slate build --preset tests
+slate test --preset tests --label native
+slate test --preset debug-tests --label native
 slate install --preset release --components runtime,dev --prefix out/stage
 ```
 
-`slate test --preset tests --list` lists registered tests. Use `--filter` for a
-name substring or `--label native` to run the native suite. The Release build
-includes the runtime, Component Model, WASI adapters, MIR backend and tools.
-Slate names the CLI `turbowasm_cli.exe` and the WASI runner `turbowasm-run.exe`.
-The MIR backend stays outside the runtime's public link interface.
+| Target | CI preset | Toolchain |
+| --- | --- | --- |
+| Windows x64 | `tests` | LLVM-MinGW |
+| Windows ARM64 | `windows-arm64-tests` | LLVM-MinGW |
+| Linux x64 and ARM64 | `littlefs` | Clang |
+| macOS ARM64 | `tests` | Apple Clang |
+| Android x64 and ARM64 | `android-x64` or `android-arm64` | Android NDK Clang on Linux x64, API 26 |
 
-The `littlefs` preset adds the littlefs adapter and its contract test from
-`TURBOWASM_LITTLEFS_SOURCE_DIR`. The `conformance` and `core3` presets use a
-pinned WebAssembly spec checkout at `TURBOWASM_SPEC_ROOT` with
-`TURBOWASM_WABT_ROOT` or `TURBOWASM_CORE3_TOOLS` respectively. Use
-`slate test --preset core3 --label conformance` for the Core 3.0 suite.
-The [conformance workflow](.github/workflows/conformance.yml) records the
-external tool versions and the spec checkout used for qualification.
+On macOS, set `TURBOWASM_MACOS_LLVM_AR` to the absolute path of
+`llvm-ar` for Slate's archive response files.
+
+`slate test --preset tests --list` lists the tests selected by a preset.
+Use `--filter` for a name substring or `--label` for an exact label. The
+`native` label runs desktop tests without external services. The Linux x64
+CI job provisions MySQL and Redis and runs their live suites. The
+`asan-ubsan` preset also qualifies the host-memory and database boundary on
+Linux x64. Android CI builds and installs the SDK. [Native CI](docs/native-ci.md)
+
+The `littlefs` preset uses the source checkout in
+`TURBOWASM_LITTLEFS_SOURCE_DIR`. The internal MIR backend is available to
+tests on Windows x64, Linux and macOS. The Windows ARM64 and Android
+presets use the interpreter. The `conformance` and `core3` presets use
+`TURBOWASM_SPEC_ROOT` with `TURBOWASM_WABT_ROOT` or
+`TURBOWASM_CORE3_TOOLS`, respectively. [Conformance tests](wasm/tests/conformance/README.md)
 
 ### Upstream dependency versions
 
-Use [.env.example](.env.example) to set the paths to restored SDKs. The native
-graph uses the `qigao-x64-windows-llvm-mingw` triplet under
-`VCPKG_INSTALLED_DIR`. The version variables identify the exact releases to
-restore. Slate consumes their installed paths and resolves process environment
-values ahead of `.env`. `slate doctor` shows the toolchain and path sources.
+The locked SDK set uses vcpkg-cache 0.1.9, SaltsBase 0.1.11, CMeta 0.1.12,
+SaltsUtils 0.1.11, SaltsCNet 0.1.22, Chttp 0.1.8 and TurboDB 0.1.9.
+Restore the vcpkg payload with its shared `resolve-release` and `locked`
+commands. Verify the architecture-specific archives against the release
+inventory before setting the paths in `.env`. Process environment values
+take precedence. The vcpkg triplet comes from the platform's Slate
+toolchain entry. [SDK lock](ci/sdk-lock.json)
 
-The current local combination is vcpkg-cache 0.1.9, SaltsBase 0.1.11, CMeta
-0.1.11 and SaltsCNet 0.1.20. The Metallic HTTP example also uses SaltsUtils
-0.1.10 and Chttp 0.1.6. Restore vcpkg-cache with the upstream
-`resolve-release` and `locked` commands. Use the published SDK manifests to
-verify release versions, ABI profiles and SHA-256 before setting the SDK roots.
-Missing dependencies cause configuration, graph generation, or compilation to
-fail at the boundary that first uses them.
+### Install and use the SDK
 
-The Slate graph uses the split SDKs' import libraries and static archives.
-The build copies the two colliding Salts headers into a generated `salts/`
-include directory and installs them beside TurboWasm's public headers. The
-public vector descriptor continues to use CMeta reflection. Interpreter and
-MIR execution use the SDK's native SIMD descriptors and existing operations.
+Install the `runtime` and `dev` components together. The module validation
+CLI is `bin/turbowasm_cli` and the WASI runner is `bin/turbowasm-run`
+(with `.exe` on Windows). The database guest headers, WIT and freestanding
+C sources are under `share/turbowasm/database-guest`.
 
-### Releases
+A Slate consumer can import `share/slate/turbowasm/pkg.json` directly.
+Declare `TURBOWASM_ROOT` in the consumer's `env` and set it to the
+installed SDK prefix. Add this entry to the project's `libraries` array.
 
-GitHub Releases provide source archives and a Windows x64 LLVM-MinGW SDK
-archive. The SDK contains the native Slate installation and both Metallic
-guest profiles. Use the matching dependency SDKs from `.env.example` when
-linking an application against the native static libraries.
-
-### Historical CMake and CI configuration
-
-The commands and CI results below refer to the previous combined Salts SDK
-profiles. They use the CMake package and release layout for those revisions.
-
-Use CMake 3.25+, Ninja, a Salts SDK selected by `2.3.0-*`, and the shared
-[qigao/vcpkg-cache](https://github.com/qigao/vcpkg-cache) toolchain. The Salts
-2.x API uses `cmeta_v128`, `cmeta_simd_*`, `cmeta_*` platform/filesystem
-functions, and `<coro.h>`. TurboWasm does not pin the SDK version or provide
-aliases for the removed Salts names.
-
-`CMakeOptions.cmake` owns feature defaults. The versioned `CMakeUserPresets.json`
-provides configure/build/test/install entry points; `presets/` contains shared
-base settings. Native libraries use root `vcpkg.json`; enabling `TURBOWASM_ENABLE_MIR_JIT`
-selects `mir`. Conformance uses a SHA256-pinned WABT 1.0.42 official
-GitHub Release host binary, fetched by `curl` and passed via
-`TURBOWASM_WABT_ROOT`; it does not require an unpublished vcpkg WABT ABI.
-GitHub Packages is read over authenticated curl/NuGet V3 metadata; the native vcpkg installer uses only its local files cache, with no Mono or NuGet executable.
-Provide `GITHUB_TOKEN` with package read access in the parent environment;
-presets do not load `.env`.
-
-For local SDK acquisition, install Python 3.12 and curl, check out the
-canonical qigao/vcpkg-cache repository, and run in PowerShell with the
-GITHUB_TOKEN (read:packages) in the environment:
-
-```powershell
-./cmake/ci/restore-salts-sdk.ps1 -Local -SaltsRid windows-x64
+```json
+{
+  "env": ["TURBOWASM_ROOT"],
+  "libraries": ["${envPath:TURBOWASM_ROOT}/share/slate/turbowasm/pkg.json"]
+}
 ```
 
-This resolves the audited `Salts.Native` selector `2.3.0-*` directly from
-GitHub Packages with curl, validates the archive and exports
-`SALTS_ROOT` in that PowerShell process. Alternatively, set `SALTS_ROOT` to an
-already installed release SDK. SaltsUtils is not required.
+Depend on `turbowasm` for the Core runtime. The Component and WASI adapters
+have manifests named for their targets under the same `share/slate` prefix.
+Each manifest includes the compile and link requirements of its static
+library. Keep the staged directory layout together when moving the SDK.
 
-Set `PROJECT_ROOT` to the parent containing `external/pkgs`, and `VCPKG_ROOT`
-to the vcpkg checkout. Windows expects the cache checkout at
-`%LOCALAPPDATA%/qigao/vcpkg-cache`; Linux uses `VCPKG_CACHE_REPOSITORY_ROOT`
-and requires Python/curl, not Mono. SDK lookup is restricted to `SALTS_ROOT`;
-`CMAKE_PREFIX_PATH` contains only the matching vcpkg profile.
-
-From a Windows VS developer environment (`VsDevCmd.bat -arch=x64 -host_arch=x64`):
-
-```bat
-cmake --preset win-release-user
-cmake --build --preset win-release-user
-ctest --preset win-release-user
-cmake --build --preset install-win-release-user
-```
-
-On Linux, use `linux-release-user` for the same four commands. The `win-dev-user`
-and `linux-dev-user` presets select Debug and require a matching Debug Salts SDK
-in `SALTS_ROOT`. Build and vcpkg installed trees are separate per profile;
-installation uses `$PROJECT_ROOT/external/pkgs/turbowasm/debug|release`.
-To select the optional MIR backend locally, set `TURBOWASM_ENABLE_MIR_JIT` in
-the selected user preset before configuring; no manual MIR prefix is needed.
-
-Windows CI uses `windows-2025` and the Windows triplet supplied by the shared
-cache action, matching its compiler/SDK contract.
-
-The historical native CI used `.github/workflows/native-build.yml` and
-`ci-*-user` presets. `cmake/ci/select-ci-scope.ps1` owns the platform matrix.
-Code changes and manual CI runs select all five qualification profiles by
-default. Prose-only PRs skip native builds and still report `CI result`.
-The shared workflow uses Mozilla's [sccache Action](https://github.com/mozilla-actions/sccache-action)
-for C/C++ compiler caching. `actions/cache` restores and saves a bounded 1 GiB
-local cache per OS, architecture and preset, with independent writer keys and
-hit/miss statistics in each job. This avoids the per-object GHA backend writes
-that failed during full-graph qualification. The compiler launcher comes from
-the CI environment through the user presets; ordinary local builds do not
-require sccache. vcpkg binary caching remains independent.
-For published Salts SDKs, including 2.2.0, the build and installed-package wasm/tests
-normalize the imported `/experimental:c11atomics` option to MSVC's equivalent
-`-experimental:c11atomics` spelling. sccache 0.18.0 treats the unrecognized slash
-spelling as an input file, while retaining the dash spelling as an argument.
-The SDK's C-only condition and atomics semantics are preserved; SDK files are
-unchanged. Remove this normalization when the minimum supported Salts SDK
-exports the corrected spelling.
-CI resolves `Salts.Native` using `2.3.0-*` on every run and
-builds the complete selected graph. The published package remains Runtime +
-Component only; MIR remains outside the installed Runtime link interface.
-Android uses the shared outer vcpkg toolchain with the NDK chainloaded, and its
-existing installed consumers are cross-compiled without running host CTest.
-
-Commit `27d6efb` passes all five profiles in both the
-[cold build](https://github.com/qigao/turbowasm/actions/runs/37738464606) and
-[cache-restored build](https://github.com/qigao/turbowasm/actions/runs/37738955984),
-with zero cache write errors. Restored Linux and macOS MIR builds each record
-300 hits and one miss and pass 209/209 wasm/tests. Windows records 196 hits, zero
-misses and 76 uncached calls; its cacheable-hit percentage excludes those calls.
-The same commit passes the four-platform
-[SDK build and packaging](https://github.com/qigao/turbowasm/actions/runs/37738470020).
-
-After atomics-option normalization, commit `2efaf00` passes the
-[five-platform CI](https://github.com/qigao/turbowasm/actions/runs/37740255366)
-and [four-platform SDK packaging](https://github.com/qigao/turbowasm/actions/runs/37740259898).
-Its [restored Windows CI](https://github.com/qigao/turbowasm/actions/runs/37740607137/job/113190251265)
-records 272 hits, zero misses, zero non-cacheable calls and zero cache write
-errors, passing 170 wasm/tests plus 16 installed-package wasm/tests. The
-[restored Windows SDK build](https://github.com/qigao/turbowasm/actions/runs/37740611588/job/113190297701)
-records 56 hits and zero misses, non-cacheable calls or cache write errors.
-The hit percentages exclude other compiler requests: sccache separately reports
-two cache errors and eight non-cacheable compilations for Windows CI, and one
-cache error and four non-cacheable compilations for the Windows SDK profile.
+Projects moving from the previous CMake package should switch
+`find_package(TurboWasm)` and `TurboWasm::...` target references to these
+manifests. The default graph builds the published host adapters together.
+Use an earlier release to build against its CMake package.
 
 ## SIMD
 

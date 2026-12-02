@@ -1,0 +1,588 @@
+{
+  "targets": {
+    "turbowasm_database_c_guest_fixture": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "preTasks": [
+        {
+          "name": "compile-imports",
+          "tool": "database-guest-cc",
+          "inputs": [
+            "$root/guest/src/database_imports.c",
+            "$root/guest/include/turbodb/db.h",
+            "$root/wasm/include/database_types.h",
+            "$root/wasm/include/database_codec.h"
+          ],
+          "outputs": ["$builddir/fixtures/database/imports.o"],
+          "args": [
+            "-mmultivalue",
+            "-Xclang",
+            "-target-abi",
+            "-Xclang",
+            "experimental-mv",
+            "-c",
+            "$root/guest/src/database_imports.c",
+            "-o",
+            "$builddir/fixtures/database/imports.o"
+          ]
+        },
+        {
+          "name": "compile-codec",
+          "tool": "database-guest-cc",
+          "inputs": [
+            "$root/wasm/src/database_codec.c",
+            "$root/guest/include/turbodb/db.h",
+            "$root/wasm/include/database_types.h",
+            "$root/wasm/include/database_codec.h"
+          ],
+          "outputs": ["$builddir/fixtures/database/codec.o"],
+          "args": [
+            "-c",
+            "$root/wasm/src/database_codec.c",
+            "-o",
+            "$builddir/fixtures/database/codec.o"
+          ]
+        },
+        {
+          "name": "compile-requests",
+          "tool": "database-guest-cc",
+          "inputs": [
+            "$root/guest/src/database_requests.c",
+            "$root/guest/include/turbodb/db.h",
+            "$root/wasm/include/database_types.h",
+            "$root/wasm/include/database_codec.h"
+          ],
+          "outputs": ["$builddir/fixtures/database/requests.o"],
+          "args": [
+            "-c",
+            "$root/guest/src/database_requests.c",
+            "-o",
+            "$builddir/fixtures/database/requests.o"
+          ]
+        },
+        {
+          "name": "compile-guest",
+          "tool": "database-guest-cc",
+          "inputs": [
+            "$moduledir/fixtures/database_c_guest.c",
+            "$root/guest/include/turbodb/db.h",
+            "$root/wasm/include/database_types.h",
+            "$root/wasm/include/database_codec.h"
+          ],
+          "outputs": ["$builddir/fixtures/database/guest.o"],
+          "args": [
+            "-c",
+            "$moduledir/fixtures/database_c_guest.c",
+            "-o",
+            "$builddir/fixtures/database/guest.o"
+          ]
+        },
+        {
+          "name": "link-database-guest",
+          "tool": "database-guest-link",
+          "inputs": [
+            "$builddir/fixtures/database/imports.o",
+            "$builddir/fixtures/database/codec.o",
+            "$builddir/fixtures/database/requests.o",
+            "$builddir/fixtures/database/guest.o"
+          ],
+          "outputs": ["$builddir/fixtures/database/database_c_guest.wasm"],
+          "args": [
+            "-Wl,--no-entry,--export=qualify_database,--export=qualify_mixed_database,--export=tw_db_guest_submit,--export=tw_db_guest_await,--export=tw_db_guest_read",
+            "-Wl,--initial-memory=131072,--max-memory=131072,-z,stack-size=32768",
+            "$builddir/fixtures/database/imports.o",
+            "$builddir/fixtures/database/codec.o",
+            "$builddir/fixtures/database/requests.o",
+            "$builddir/fixtures/database/guest.o",
+            "-o",
+            "$builddir/fixtures/database/database_c_guest.wasm"
+          ]
+        }
+      ]
+    },
+    "turbowasm_database_admission_test": {
+      "kind": "executable",
+      "extends": ["assertions"],
+      "sources": {
+        "files": ["database_admission_test.c"]
+      },
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": ["turbowasm_database_core"]
+      },
+      "test": {
+        "labels": ["native", "database-sanitizer"]
+      }
+    },
+    "turbowasm_database_admission_mir_test": {
+      "kind": "executable",
+      "extends": ["assertions"],
+      "when": {
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
+        ]
+      },
+      "sources": {
+        "files": ["database_admission_test.c"]
+      },
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": ["turbowasm_database_core", "turbowasm_mir_backend"],
+        "defines": {
+          "TW_DB_TEST_MIR": "1"
+        }
+      },
+      "test": {
+        "labels": ["native", "database-sanitizer"]
+      }
+    },
+    "turbowasm_database_lifecycle_test": {
+      "kind": "executable",
+      "extends": ["assertions"],
+      "sources": {
+        "files": ["database_lifecycle_test.c"]
+      },
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": ["turbowasm_database_core"]
+      },
+      "test": {
+        "labels": ["native", "database-sanitizer"]
+      }
+    },
+    "turbowasm_database_bridge_test": {
+      "kind": "executable",
+      "extends": ["assertions"],
+      "sources": {
+        "files": ["database_bridge_test.c"]
+      },
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": ["turbowasm_database_component"],
+        "defines": {
+          "TW_DB_TEST_COMPONENT": "1"
+        }
+      },
+      "test": {
+        "labels": ["native", "database-sanitizer"]
+      }
+    },
+    "turbowasm_database_bridge_mir_test": {
+      "kind": "executable",
+      "extends": ["assertions"],
+      "when": {
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
+        ]
+      },
+      "sources": {
+        "files": ["database_bridge_test.c"]
+      },
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": ["turbowasm_database_component", "turbowasm_mir_backend"],
+        "defines": {
+          "TW_DB_TEST_COMPONENT": "1",
+          "TW_DB_TEST_MIR": "1"
+        }
+      },
+      "test": {
+        "labels": ["native", "database-sanitizer"]
+      }
+    },
+    "turbowasm_database_worker_test": {
+      "kind": "executable",
+      "extends": ["assertions"],
+      "sources": {
+        "files": ["database_worker_test.c"]
+      },
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": ["turbowasm_database_worker", "saltsbase_core"]
+      },
+      "test": {
+        "labels": ["native", "database-sanitizer"],
+        "timeout": 60
+      }
+    },
+    "turbowasm_database_worker_mir_test": {
+      "kind": "executable",
+      "extends": ["assertions"],
+      "when": {
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
+        ]
+      },
+      "sources": {
+        "files": ["database_worker_test.c"]
+      },
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": ["turbowasm_database_worker", "saltsbase_core", "turbowasm_mir_backend"],
+        "defines": {
+          "TW_DB_TEST_MIR": "1"
+        }
+      },
+      "test": {
+        "labels": ["native", "database-sanitizer"],
+        "timeout": 60
+      }
+    },
+    "turbowasm_database_sqlite_test_fixture": {
+      "kind": "executable",
+      "testOnly": true,
+      "extends": ["assertions"],
+      "sources": {
+        "files": ["database_sqlite_test.c"]
+      },
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": [
+          "turbowasm_database_native",
+          "turbowasm_database_component",
+          "turbowasm_wasi02",
+          "turbodb_orm",
+          "saltsbase_core"
+        ],
+        "defines": {
+          "TW_DB_TEST_COMPONENT": "1",
+          "TW_DB_TEST_COMPONENT_WASI": "1"
+        }
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "linux",
+            "arch": "x64"
+          },
+          "private": {
+            "defines": {
+              "TW_DB_C_GUEST_PATH": "\"$builddir/fixtures/database/database_c_guest.wasm\""
+            }
+          }
+        }
+      ]
+    },
+    "turbowasm_database_sqlite_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "variants": [
+        {
+          "when": {
+            "os": "linux",
+            "arch": "x64"
+          },
+          "runtimeDeps": ["turbowasm_database_c_guest_fixture"]
+        }
+      ],
+      "test": {
+        "program": "${artifact:turbowasm_database_sqlite_test_fixture}",
+        "labels": ["native", "database-sanitizer"],
+        "timeout": 90,
+        "environment": [
+          "TURBODB_ROOT=${envPath:TURBODB_ROOT}",
+          "SALTS_BASE_ROOT=${envPath:SALTS_BASE_ROOT}",
+          "SALTS_UTILS_ROOT=${envPath:SALTS_UTILS_ROOT}",
+          "SALTSCORE_ROOT=${envPath:SALTSCORE_ROOT}",
+          "TURBOWASM_TEST_VCPKG_TRIPLET_DIR=$vcpkg"
+        ]
+      }
+    },
+    "turbowasm_database_sqlite_mir_test_fixture": {
+      "kind": "executable",
+      "testOnly": true,
+      "extends": ["assertions"],
+      "when": {
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
+        ]
+      },
+      "sources": {
+        "files": ["database_sqlite_test.c"]
+      },
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": [
+          "turbowasm_database_native",
+          "turbowasm_database_component",
+          "turbowasm_wasi02",
+          "turbodb_orm",
+          "saltsbase_core",
+          "turbowasm_mir_backend"
+        ],
+        "defines": {
+          "TW_DB_TEST_COMPONENT": "1",
+          "TW_DB_TEST_COMPONENT_WASI": "1",
+          "TW_DB_TEST_MIR": "1"
+        }
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "linux",
+            "arch": "x64"
+          },
+          "private": {
+            "defines": {
+              "TW_DB_C_GUEST_PATH": "\"$builddir/fixtures/database/database_c_guest.wasm\""
+            }
+          }
+        }
+      ]
+    },
+    "turbowasm_database_sqlite_mir_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "linux",
+            "arch": "x64"
+          },
+          "runtimeDeps": ["turbowasm_database_c_guest_fixture"]
+        }
+      ],
+      "test": {
+        "program": "${artifact:turbowasm_database_sqlite_mir_test_fixture}",
+        "labels": ["native", "database-sanitizer"],
+        "timeout": 90,
+        "environment": [
+          "TURBODB_ROOT=${envPath:TURBODB_ROOT}",
+          "SALTS_BASE_ROOT=${envPath:SALTS_BASE_ROOT}",
+          "SALTS_UTILS_ROOT=${envPath:SALTS_UTILS_ROOT}",
+          "SALTSCORE_ROOT=${envPath:SALTSCORE_ROOT}",
+          "TURBOWASM_TEST_VCPKG_TRIPLET_DIR=$vcpkg"
+        ]
+      }
+    },
+    "turbowasm_database_mysql_test": {
+      "kind": "executable",
+      "extends": ["assertions"],
+      "when": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "sources": {
+        "files": ["database_mysql_test.c"]
+      },
+      "runtimeDeps": ["salts_cnet"],
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": ["turbowasm_database_native", "turbowasm_database_component", "turbodb_orm", "saltsbase_core"],
+        "defines": {
+          "TW_DB_TEST_COMPONENT": "1"
+        }
+      },
+      "test": {
+        "labels": ["mysql-live"],
+        "timeout": 120,
+        "environment": ["TURBODB_ROOT=${envPath:TURBODB_ROOT}"]
+      }
+    },
+    "turbowasm_database_mysql_mir_test": {
+      "kind": "executable",
+      "extends": ["assertions"],
+      "when": {
+        "os": "linux",
+        "arch": "x64",
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
+        ]
+      },
+      "sources": {
+        "files": ["database_mysql_test.c"]
+      },
+      "runtimeDeps": ["salts_cnet"],
+      "private": {
+        "includeDirs": ["../src"],
+        "deps": [
+          "turbowasm_database_native",
+          "turbowasm_database_component",
+          "turbodb_orm",
+          "saltsbase_core",
+          "turbowasm_mir_backend"
+        ],
+        "defines": {
+          "TW_DB_TEST_COMPONENT": "1",
+          "TW_DB_TEST_MIR": "1"
+        }
+      },
+      "test": {
+        "labels": ["mysql-live"],
+        "timeout": 120,
+        "environment": ["TURBODB_ROOT=${envPath:TURBODB_ROOT}"]
+      }
+    },
+    "turbowasm_database_redis_test_fixture": {
+      "kind": "executable",
+      "testOnly": true,
+      "extends": ["assertions"],
+      "when": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "sources": {
+        "files": ["database_redis_test.c"]
+      },
+      "runtimeDeps": [
+        "salts_cnet"
+      ],
+      "private": {
+        "includeDirs": [
+          "../src"
+        ],
+        "deps": [
+          "turbowasm_database_native",
+          "turbowasm_database_component",
+          "turbodb_orm",
+          "saltsbase_core"
+        ],
+        "defines": {
+          "TW_DB_TEST_COMPONENT": "1",
+          "TW_DB_C_GUEST_PATH": "\"$builddir/fixtures/database/database_c_guest.wasm\""
+        }
+      }
+    },
+    "turbowasm_database_redis_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "runtimeDeps": ["turbowasm_database_c_guest_fixture"],
+      "test": {
+        "program": "${artifact:turbowasm_database_redis_test_fixture}",
+        "labels": ["redis-live"],
+        "timeout": 90,
+        "environment": ["TURBODB_ROOT=${envPath:TURBODB_ROOT}"]
+      }
+    },
+    "turbowasm_database_redis_mir_test_fixture": {
+      "kind": "executable",
+      "testOnly": true,
+      "extends": ["assertions"],
+      "when": {
+        "os": "linux",
+        "arch": "x64",
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
+        ]
+      },
+      "sources": {
+        "files": ["database_redis_test.c"]
+      },
+      "runtimeDeps": [
+        "salts_cnet"
+      ],
+      "private": {
+        "includeDirs": [
+          "../src"
+        ],
+        "deps": [
+          "turbowasm_database_native",
+          "turbowasm_database_component",
+          "turbodb_orm",
+          "saltsbase_core",
+          "turbowasm_mir_backend"
+        ],
+        "defines": {
+          "TW_DB_TEST_COMPONENT": "1",
+          "TW_DB_C_GUEST_PATH": "\"$builddir/fixtures/database/database_c_guest.wasm\"",
+          "TW_DB_TEST_MIR": "1"
+        }
+      }
+    },
+    "turbowasm_database_redis_mir_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "os": "linux",
+        "arch": "x64",
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
+        ]
+      },
+      "runtimeDeps": ["turbowasm_database_c_guest_fixture"],
+      "test": {
+        "program": "${artifact:turbowasm_database_redis_mir_test_fixture}",
+        "labels": ["redis-live"],
+        "timeout": 90,
+        "environment": ["TURBODB_ROOT=${envPath:TURBODB_ROOT}"]
+      }
+    }
+  }
+}

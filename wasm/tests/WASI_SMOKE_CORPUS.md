@@ -26,7 +26,7 @@ a byte array:
 3. inspect the binary diff and keep fixtures small;
 4. run `turbowasm_wasi_smoke_corpus_test` plus the normal test suite;
 5. do not add a pinned tool version, manifest baseline, or download step to
-   TurboWasm CMake/CI solely to regenerate these fixtures.
+   TurboWasm build or CI solely to regenerate these fixtures.
 
 The fixture source semantics are encoded in comments and assertions beside the
 byte arrays. Host-provider behavior is deterministic so the smoke test remains

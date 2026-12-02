@@ -150,7 +150,7 @@ spec("Metallic thread ABI") {
             release_phase(0);
             await_phase(1);
             release_phase(1);
-            /* Completion is finite; the CTest timeout is the deadlock guard.
+            /* Completion is finite. The test runner timeout is the deadlock guard.
              * active includes the child C frame and runtime finalizer. */
             while (turbowasm_wasi_threads_active(&threads)) sync_thread_yield();
             check_false(turbowasm_wasi_threads_group_fatal(&threads, NULL, NULL));

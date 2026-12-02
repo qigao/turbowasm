@@ -3,203 +3,310 @@
     "turbodb_redis": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:TURBODB_ROOT}/include",
-          "${envPath:TURBODB_ROOT}/include/drivers/redis"
+        "requiredIncludeDirs": ["${envPath:TURBODB_ROOT}/include", "${envPath:TURBODB_ROOT}/include/drivers/redis"],
+        "deps": ["saltsbase_core", "cmeta_cflow"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:TURBODB_ROOT}/include", "to": "include/dependencies/turbodb" }
         ],
-        "libs": [
-          "${envPath:TURBODB_ROOT}/lib/libtedis.dll.a"
-        ],
-        "deps": [
-          "saltsbase_core",
-          "cmeta_cflow"
+        "assets": [
+          { "from": "${envPath:TURBODB_ROOT}/LICENSE", "to": "share/licenses/TurboDB" }
         ]
       },
-      "runtimeBins": [
-        "${envPath:TURBODB_ROOT}/bin/libtedis.dll"
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "public": {
+            "libs": ["${envPath:TURBODB_ROOT}/lib/libtedis.dll.a"]
+          },
+          "runtimeBins": ["${envPath:TURBODB_ROOT}/bin/libtedis.dll"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:TURBODB_ROOT}/lib/libtedis.dll.a", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": "android" },
+          "public": {
+            "libs": ["${envPath:TURBODB_ROOT}/lib/libtedis.so"]
+          },
+          "runtimeBins": ["${envPath:TURBODB_ROOT}/lib/libtedis.so"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:TURBODB_ROOT}/lib/libtedis.so", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": "linux" },
+          "public": {
+            "libs": ["${envPath:TURBODB_ROOT}/lib/libtedis.so"]
+          },
+          "runtimeBins": ["${envPath:TURBODB_ROOT}/lib/libtedis.so.0"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:TURBODB_ROOT}/lib/libtedis.so", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": "macos" },
+          "public": {
+            "libs": ["${envPath:TURBODB_ROOT}/lib/libtedis.dylib"]
+          },
+          "runtimeBins": ["${envPath:TURBODB_ROOT}/lib/libtedis.0.dylib"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:TURBODB_ROOT}/lib/libtedis.dylib", "to": "lib" }
+            ]
+          }
+        }
       ]
     },
     "turbodb_orm": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:TURBODB_ROOT}/include",
-          "${envPath:TURBODB_ROOT}/include/shared/orm"
+        "requiredIncludeDirs": ["${envPath:TURBODB_ROOT}/include", "${envPath:TURBODB_ROOT}/include/shared/orm"],
+        "deps": ["saltsbase_core", "cmeta_cflow"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:TURBODB_ROOT}/include", "to": "include/dependencies/turbodb" }
         ],
-        "libs": [
-          "${envPath:TURBODB_ROOT}/lib/libturbo_orm.dll.a"
-        ],
-        "deps": [
-          "saltsbase_core",
-          "cmeta_cflow"
+        "assets": [
+          { "from": "${envPath:TURBODB_ROOT}/LICENSE", "to": "share/licenses/TurboDB" }
         ]
       },
-      "runtimeBins": [
-        "${envPath:TURBODB_ROOT}/bin/libturbo_orm.dll"
-      ]
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "public": {
+            "libs": ["${envPath:TURBODB_ROOT}/lib/libturbo_orm.dll.a"]
+          },
+          "runtimeBins": ["${envPath:TURBODB_ROOT}/bin/libturbo_orm.dll"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:TURBODB_ROOT}/lib/libturbo_orm.dll.a", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": ["linux", "android"] },
+          "public": {
+            "libs": ["${envPath:TURBODB_ROOT}/lib/libturbo_orm.so"]
+          },
+          "runtimeBins": ["${envPath:TURBODB_ROOT}/lib/libturbo_orm.so"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:TURBODB_ROOT}/lib/libturbo_orm.so", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": "macos" },
+          "public": {
+            "libs": ["${envPath:TURBODB_ROOT}/lib/libturbo_orm.dylib"]
+          },
+          "runtimeBins": ["${envPath:TURBODB_ROOT}/lib/libturbo_orm.dylib"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:TURBODB_ROOT}/lib/libturbo_orm.dylib", "to": "lib" }
+            ]
+          }
+        }
+      ],
+      "private": {
+        "deps": ["salts_databind"]
+      }
     },
     "saltsbase_core": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:SALTS_BASE_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:SALTS_BASE_ROOT}/lib/libsalts.dll.a"
-        ],
+        "requiredIncludeDirs": ["${envPath:SALTS_BASE_ROOT}/include"],
         "defines": {
           "HAS_ZSTD": "1"
         }
       },
-      "runtimeBins": [
-        "${envPath:SALTS_BASE_ROOT}/bin/libsalts.dll"
+      "install": {
+        "headers": [
+          { "from": "${envPath:SALTS_BASE_ROOT}/include", "to": "include/dependencies/salts_base" }
+        ],
+        "assets": [
+          { "from": "${envPath:SALTS_BASE_ROOT}/share/licenses/SaltsCore", "to": "share/licenses/SaltsCore" }
+        ]
+      },
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "public": {
+            "libs": ["${envPath:SALTS_BASE_ROOT}/lib/libsalts.dll.a"]
+          },
+          "runtimeBins": ["${envPath:SALTS_BASE_ROOT}/bin/libsalts.dll"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:SALTS_BASE_ROOT}/lib/libsalts.dll.a", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": ["linux", "android"] },
+          "public": {
+            "libs": ["${envPath:SALTS_BASE_ROOT}/lib/libsalts.so"]
+          },
+          "runtimeBins": ["${envPath:SALTS_BASE_ROOT}/lib/libsalts.so"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:SALTS_BASE_ROOT}/lib/libsalts.so", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": "macos" },
+          "public": {
+            "libs": ["${envPath:SALTS_BASE_ROOT}/lib/libsalts.dylib"]
+          },
+          "runtimeBins": ["${envPath:SALTS_BASE_ROOT}/lib/libsalts.dylib"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:SALTS_BASE_ROOT}/lib/libsalts.dylib", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": "linux" },
+          "public": {
+            "linkFlags": ["-pthread"]
+          }
+        }
       ]
     },
     "saltsbase_simd": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:SALTS_BASE_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:SALTS_BASE_ROOT}/lib/libsimd.a"
+        "requiredIncludeDirs": ["${envPath:SALTS_BASE_ROOT}/include"],
+        "libs": ["${envPath:SALTS_BASE_ROOT}/lib/libsimd.a"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:SALTS_BASE_ROOT}/include", "to": "include/dependencies/salts_base" },
+          { "from": "${envPath:SALTS_BASE_ROOT}/lib/libsimd.a", "to": "lib" }
         ]
       }
     },
     "saltsbase_coroutine": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:SALTS_BASE_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:SALTS_BASE_ROOT}/lib/libcoroutine.a"
-        ],
-        "deps": [
-          "saltsbase_core"
+        "requiredIncludeDirs": ["${envPath:SALTS_BASE_ROOT}/include"],
+        "libs": ["${envPath:SALTS_BASE_ROOT}/lib/libcoroutine.a"],
+        "deps": ["saltsbase_core"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:SALTS_BASE_ROOT}/include", "to": "include/dependencies/salts_base" },
+          { "from": "${envPath:SALTS_BASE_ROOT}/lib/libcoroutine.a", "to": "lib" }
         ]
       }
     },
     "saltsbase_native_io": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:SALTS_BASE_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:SALTS_BASE_ROOT}/lib/libnative_io.a"
-        ],
-        "deps": [
-          "saltsbase_core"
-        ]
+        "requiredIncludeDirs": ["${envPath:SALTS_BASE_ROOT}/include"],
+        "libs": ["${envPath:SALTS_BASE_ROOT}/lib/libnative_io.a"],
+        "deps": ["saltsbase_core"]
       },
       "private": {
-        "deps": [
-          "saltsbase_coroutine"
-        ],
-        "libs": [
-          "ws2_32"
+        "deps": ["saltsbase_coroutine"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:SALTS_BASE_ROOT}/include", "to": "include/dependencies/salts_base" },
+          { "from": "${envPath:SALTS_BASE_ROOT}/lib/libnative_io.a", "to": "lib" }
         ]
-      }
+      },
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "private": {
+            "libs": ["ws2_32"]
+          }
+        }
+      ]
     },
     "saltsbase_unicode": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:SALTS_BASE_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_unicode.a"
-        ],
-        "deps": [
-          "saltsbase_core"
-        ]
+        "requiredIncludeDirs": ["${envPath:SALTS_BASE_ROOT}/include"],
+        "libs": ["${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_unicode.a"],
+        "deps": ["saltsbase_core"]
       },
       "private": {
-        "deps": [
-          "saltsbase_simd"
+        "deps": ["saltsbase_simd"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:SALTS_BASE_ROOT}/include", "to": "include/dependencies/salts_base" },
+          { "from": "${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_unicode.a", "to": "lib" }
         ]
       }
     },
     "saltsbase_tinytest": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:SALTS_BASE_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_tinytest.a"
-        ]
-      }
+        "requiredIncludeDirs": ["${envPath:SALTS_BASE_ROOT}/include"],
+        "libs": ["${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_tinytest.a"]
+      },
+      "testOnly": true
     },
     "saltsbase_cserde": {
       "kind": "prebuilt",
-      "when": {
-        "config": [
-          "guests",
-          "http-guest-tests"
-        ]
-      },
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:SALTS_BASE_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_cserde.a"
-        ],
-        "deps": [
-          "saltsbase_core"
+        "requiredIncludeDirs": ["${envPath:SALTS_BASE_ROOT}/include"],
+        "libs": ["${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_cserde.a"],
+        "deps": ["saltsbase_core"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:SALTS_BASE_ROOT}/include", "to": "include/dependencies/salts_base" },
+          { "from": "${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_cserde.a", "to": "lib" }
         ]
       }
     },
     "cmeta_cmeta": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:CMETA_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:CMETA_ROOT}/lib/libcmeta_cmeta.a"
-        ],
-        "deps": [
-          "saltsbase_core"
+        "requiredIncludeDirs": ["${envPath:CMETA_ROOT}/include"],
+        "libs": ["${envPath:CMETA_ROOT}/lib/libcmeta_cmeta.a"],
+        "deps": ["saltsbase_core"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:CMETA_ROOT}/include", "to": "include/dependencies/cmeta" },
+          { "from": "${envPath:CMETA_ROOT}/lib/libcmeta_cmeta.a", "to": "lib" }
         ]
       }
     },
     "cmeta_cstl": {
       "kind": "prebuilt",
-      "when": {
-        "config": [
-          "guests",
-          "http-guest-tests"
-        ]
-      },
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:CMETA_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:CMETA_ROOT}/lib/libcmeta_cstl.a"
-        ],
-        "deps": [
-          "cmeta_cmeta"
+        "requiredIncludeDirs": ["${envPath:CMETA_ROOT}/include"],
+        "libs": ["${envPath:CMETA_ROOT}/lib/libcmeta_cstl.a"],
+        "deps": ["cmeta_cmeta"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:CMETA_ROOT}/include", "to": "include/dependencies/cmeta" },
+          { "from": "${envPath:CMETA_ROOT}/lib/libcmeta_cstl.a", "to": "lib" }
         ]
       }
     },
     "cmeta_cflow": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:CMETA_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:CMETA_ROOT}/lib/libcmeta_cflow.a"
-        ],
-        "deps": [
-          "cmeta_cmeta",
-          "saltsbase_native_io",
-          "saltsbase_core"
-        ],
+        "requiredIncludeDirs": ["${envPath:CMETA_ROOT}/include"],
+        "libs": ["${envPath:CMETA_ROOT}/lib/libcmeta_cflow.a"],
+        "deps": ["cmeta_cmeta", "saltsbase_native_io", "saltsbase_core"],
         "defines": {
           "CFLOW_MACHINE_MAX_STATES": "65536",
           "CFLOW_MACHINE_MAX_EVENTS": "65536",
@@ -210,45 +317,87 @@
           "CFLOW_STATECHART_MAX_INSTANCE_BYTES": "67108864"
         }
       },
-      "private": {
-        "libs": [
-          "ws2_32"
+      "install": {
+        "headers": [
+          { "from": "${envPath:CMETA_ROOT}/include", "to": "include/dependencies/cmeta" },
+          { "from": "${envPath:CMETA_ROOT}/lib/libcmeta_cflow.a", "to": "lib" }
         ]
-      }
+      },
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "private": {
+            "libs": ["ws2_32"]
+          }
+        }
+      ]
     },
     "salts_cnet": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:SALTSCORE_ROOT}/include"
+        "requiredIncludeDirs": ["${envPath:SALTSCORE_ROOT}/include"],
+        "deps": ["saltsbase_native_io"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:SALTSCORE_ROOT}/include", "to": "include/dependencies/saltscore" }
         ],
-        "libs": [
-          "${envPath:SALTSCORE_ROOT}/lib/libcnet.dll.a"
-        ],
-        "deps": [
-          "saltsbase_native_io"
+        "assets": [
+          { "from": "${envPath:SALTSCORE_ROOT}/share/licenses/SaltsCore", "to": "share/licenses/SaltsCore" },
+          { "from": "${envPath:SALTSCORE_ROOT}/share/licenses/Crypto", "to": "share/licenses/Crypto" }
         ]
       },
-      "runtimeBins": [
-        "${envPath:SALTSCORE_ROOT}/bin/cnet.dll",
-        "${envPath:SALTSCORE_ROOT}/bin/salts_crypto.dll"
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "public": {
+            "libs": ["${envPath:SALTSCORE_ROOT}/lib/libcnet.dll.a"]
+          },
+          "runtimeBins": ["${envPath:SALTSCORE_ROOT}/bin/cnet.dll", "${envPath:SALTSCORE_ROOT}/bin/salts_crypto.dll"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:SALTSCORE_ROOT}/lib/libcnet.dll.a", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": ["linux", "android"] },
+          "public": {
+            "libs": ["${envPath:SALTSCORE_ROOT}/lib/libcnet.so"]
+          },
+          "runtimeBins": ["${envPath:SALTSCORE_ROOT}/lib/libcnet.so", "${envPath:SALTSCORE_ROOT}/lib/libsalts_crypto.so"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:SALTSCORE_ROOT}/lib/libcnet.so", "to": "lib" },
+              { "from": "${envPath:SALTSCORE_ROOT}/lib/libsalts_crypto.so", "to": "lib" }
+            ]
+          },
+          "private": {
+            "libs": ["${envPath:SALTSCORE_ROOT}/lib/libsalts_crypto.so"]
+          }
+        },
+        {
+          "when": { "os": "macos" },
+          "public": {
+            "libs": ["${envPath:SALTSCORE_ROOT}/lib/libcnet.dylib"]
+          },
+          "runtimeBins": ["${envPath:SALTSCORE_ROOT}/lib/libcnet.dylib", "${envPath:SALTSCORE_ROOT}/lib/libsalts_crypto.dylib"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:SALTSCORE_ROOT}/lib/libcnet.dylib", "to": "lib" },
+              { "from": "${envPath:SALTSCORE_ROOT}/lib/libsalts_crypto.dylib", "to": "lib" }
+            ]
+          },
+          "private": {
+            "libs": ["${envPath:SALTSCORE_ROOT}/lib/libsalts_crypto.dylib"]
+          }
+        }
       ]
     },
     "salts_databind": {
       "kind": "prebuilt",
-      "when": {
-        "config": [
-          "guests",
-          "http-guest-tests"
-        ]
-      },
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:SALTS_UTILS_ROOT}/include"
-        ],
-        "libs": [
-          "${envPath:SALTS_UTILS_ROOT}/lib/libdata_bind.dll.a"
-        ],
+        "requiredIncludeDirs": ["${envPath:SALTS_UTILS_ROOT}/include"],
         "deps": [
           "saltsbase_core",
           "cmeta_cmeta",
@@ -257,70 +406,180 @@
           "cmeta_cflow"
         ]
       },
-      "runtimeBins": [
-        "${envPath:SALTS_UTILS_ROOT}/bin/libdata_bind.dll"
+      "install": {
+        "headers": [
+          { "from": "${envPath:SALTS_UTILS_ROOT}/include", "to": "include/dependencies/salts_utils" }
+        ]
+      },
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "public": {
+            "libs": ["${envPath:SALTS_UTILS_ROOT}/lib/libdata_bind.dll.a"]
+          },
+          "runtimeBins": ["${envPath:SALTS_UTILS_ROOT}/bin/libdata_bind.dll"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:SALTS_UTILS_ROOT}/lib/libdata_bind.dll.a", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": ["linux", "android"] },
+          "public": {
+            "libs": ["${envPath:SALTS_UTILS_ROOT}/lib/libdata_bind.so"]
+          },
+          "runtimeBins": ["${envPath:SALTS_UTILS_ROOT}/lib/libdata_bind.so"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:SALTS_UTILS_ROOT}/lib/libdata_bind.so", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": "macos" },
+          "public": {
+            "libs": ["${envPath:SALTS_UTILS_ROOT}/lib/libdata_bind.dylib"]
+          },
+          "runtimeBins": ["${envPath:SALTS_UTILS_ROOT}/lib/libdata_bind.dylib"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:SALTS_UTILS_ROOT}/lib/libdata_bind.dylib", "to": "lib" }
+            ]
+          }
+        }
       ]
     },
     "chttp_client": {
       "kind": "prebuilt",
       "when": {
-        "config": [
-          "guests",
-          "http-guest-tests"
-        ]
+        "config": ["guests", "http-guest-tests"]
       },
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:CHTTP_ROOT}/include"
+        "requiredIncludeDirs": ["${envPath:CHTTP_ROOT}/include"],
+        "deps": ["salts_cnet", "cmeta_cmeta", "saltsbase_cserde", "salts_databind"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:CHTTP_ROOT}/include", "to": "include/dependencies/chttp" }
         ],
-        "libs": [
-          "${envPath:CHTTP_ROOT}/lib/libchttp_client.dll.a"
-        ],
-        "deps": [
-          "salts_cnet",
-          "cmeta_cmeta",
-          "saltsbase_cserde",
-          "salts_databind"
+        "assets": [
+          { "from": "${envPath:CHTTP_ROOT}/share/licenses/Chttp", "to": "share/licenses/Chttp" }
         ]
       },
-      "runtimeBins": [
-        "${envPath:CHTTP_ROOT}/bin/libchttp_client.dll"
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "public": {
+            "libs": ["${envPath:CHTTP_ROOT}/lib/libchttp_client.dll.a"]
+          },
+          "runtimeBins": ["${envPath:CHTTP_ROOT}/bin/libchttp_client.dll"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:CHTTP_ROOT}/lib/libchttp_client.dll.a", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": ["linux", "android"] },
+          "public": {
+            "libs": ["${envPath:CHTTP_ROOT}/lib/libchttp_client.so"]
+          },
+          "runtimeBins": ["${envPath:CHTTP_ROOT}/lib/libchttp_client.so"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:CHTTP_ROOT}/lib/libchttp_client.so", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": "macos" },
+          "public": {
+            "libs": ["${envPath:CHTTP_ROOT}/lib/libchttp_client.dylib"]
+          },
+          "runtimeBins": ["${envPath:CHTTP_ROOT}/lib/libchttp_client.dylib"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:CHTTP_ROOT}/lib/libchttp_client.dylib", "to": "lib" }
+            ]
+          }
+        }
       ]
     },
     "chttp_server": {
       "kind": "prebuilt",
       "when": {
-        "config": [
-          "guests",
-          "http-guest-tests"
-        ]
+        "config": ["guests", "http-guest-tests"]
       },
       "public": {
-        "requiredIncludeDirs": [
-          "${envPath:CHTTP_ROOT}/include"
+        "requiredIncludeDirs": ["${envPath:CHTTP_ROOT}/include"],
+        "deps": ["salts_cnet", "cmeta_cmeta", "saltsbase_cserde", "salts_databind"]
+      },
+      "install": {
+        "headers": [
+          { "from": "${envPath:CHTTP_ROOT}/include", "to": "include/dependencies/chttp" }
         ],
-        "libs": [
-          "${envPath:CHTTP_ROOT}/lib/libchttp_server.dll.a"
-        ],
-        "deps": [
-          "salts_cnet",
-          "cmeta_cmeta",
-          "saltsbase_cserde",
-          "salts_databind"
+        "assets": [
+          { "from": "${envPath:CHTTP_ROOT}/share/licenses/Chttp", "to": "share/licenses/Chttp" }
         ]
       },
-      "runtimeBins": [
-        "${envPath:CHTTP_ROOT}/bin/libchttp_server.dll"
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "public": {
+            "libs": ["${envPath:CHTTP_ROOT}/lib/libchttp_server.dll.a"]
+          },
+          "runtimeBins": ["${envPath:CHTTP_ROOT}/bin/libchttp_server.dll"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:CHTTP_ROOT}/lib/libchttp_server.dll.a", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": ["linux", "android"] },
+          "public": {
+            "libs": ["${envPath:CHTTP_ROOT}/lib/libchttp_server.so"]
+          },
+          "runtimeBins": ["${envPath:CHTTP_ROOT}/lib/libchttp_server.so"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:CHTTP_ROOT}/lib/libchttp_server.so", "to": "lib" }
+            ]
+          }
+        },
+        {
+          "when": { "os": "macos" },
+          "public": {
+            "libs": ["${envPath:CHTTP_ROOT}/lib/libchttp_server.dylib"]
+          },
+          "runtimeBins": ["${envPath:CHTTP_ROOT}/lib/libchttp_server.dylib"],
+          "install": {
+            "headers": [
+              { "from": "${envPath:CHTTP_ROOT}/lib/libchttp_server.dylib", "to": "lib" }
+            ]
+          }
+        }
       ]
     },
     "vcpkg_mir": {
       "kind": "prebuilt",
       "public": {
-        "requiredIncludeDirs": [
-          "$vcpkg/include"
-        ],
-        "libs": [
-          "$vcpkgConfig/lib/libmir_jit.a"
+        "requiredIncludeDirs": ["$vcpkg/include"],
+        "libs": ["$vcpkgConfig/lib/libmir_jit.a"]
+      },
+      "testOnly": true,
+      "when": {
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
         ]
       }
     }

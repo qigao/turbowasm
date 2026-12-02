@@ -3,12 +3,13 @@ name: TurboWasm Spec Conformance
 on:
   pull_request:
     paths:
-      - "CMakeLists.txt"
-      - "CMakeOptions.cmake"
-      - "CMake*Presets.json"
-      - "presets/**"
+      - "slate.json"
+      - "slates/**"
       - "vcpkg.json"
-      - "cmake/**"
+      - "ci/**"
+      - "third_party/module.json"
+      - "wasm/module.json"
+      - "wasm/tests/*.json"
       - "wasm/include/**"
       - ".github/actions/restore-sdk/**"
       - "wasm/src/**"
@@ -87,11 +88,8 @@ jobs:
       matrix:
         suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.target != 'core' && format('["{0}"]', inputs.target) || '["core3", "core3-mir", "core", "mir", "exception-handling", "threads", "tail-call", "custom-page-sizes", "memory64", "extended-const", "multi-memory", "relaxed-simd"]') }}
     env:
-      TURBOWASM_SDK_RID: linux-x64
-      TURBOWASM_TRIPLET: x64-linux
-      TURBOWASM_HOST_TRIPLET: x64-linux
-      GITHUB_TOKEN: ${{ github.token }}
-      CONFORMANCE_PRESET: llvm-native-release-user
+      CONFORMANCE_PRESET: ${{ startsWith(matrix.suite, 'core3') && 'core3' || 'conformance' }}
+      TURBOWASM_SPEC_ROOT: ${{ github.workspace }}/build/wasm-spec
     steps:
       - uses: actions/checkout@v4
         with:
@@ -111,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pkg-config libpipewire-0.3-dev libx11-dev libxext-dev
+          sudo apt-get install -y --no-install-recommends clang llvm lld ninja-build pkg-config libpipewire-0.3-dev libx11-dev libxext-dev
       - name: Install exact WABT 1.0.42 host tool from GitHub Release using curl
         if: "!startsWith(matrix.suite, 'core3')"
         shell: bash
@@ -154,22 +152,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake --fresh --preset "$CONFORMANCE_PRESET" \
-            -DBUILD_TESTS=OFF -DTURBOWASM_BUILD_TOOLS=OFF \
-            -DTURBOWASM_BUILD_CONFORMANCE_RUNNER=ON \
-            "-DTURBOWASM_ENABLE_MIR_JIT=${{ contains(matrix.suite, 'mir') && 'ON' || 'OFF' }}" \
-            "-DTURBOWASM_SPEC_ROOT=$GITHUB_WORKSPACE/build/wasm-spec" \
-            "-DTURBOWASM_CORE3_TOOLS=${TURBOWASM_CORE3_TOOLS:-}" \
-            "-DCMAKE_PREFIX_PATH=$VCPKG_INSTALLED_DIR/x64-linux"
-          cmake --build --preset "$CONFORMANCE_PRESET" --parallel 2
+          slate build --preset "$CONFORMANCE_PRESET"
       - name: Run formal conformance wasm/tests
         shell: bash
         env:
           CONFORMANCE_SUITE: ${{ matrix.suite }}
         run: |
           set -euo pipefail
-          ctest --test-dir "build/$CONFORMANCE_PRESET" --no-tests=error -R '^turbowasm_conformance_driver$'
+          slate test --preset "$CONFORMANCE_PRESET" --label driver
           if [[ "$CONFORMANCE_SUITE" != core3* ]]; then
-            ctest --test-dir "build/$CONFORMANCE_PRESET" --no-tests=error -R '^turbowasm_conformance_harness$'
+            slate test --preset "$CONFORMANCE_PRESET" --label harness
           fi
-          ctest --test-dir "build/$CONFORMANCE_PRESET" --no-tests=error --verbose -R "^turbowasm_conformance_${CONFORMANCE_SUITE}$"
+          slate test --preset "$CONFORMANCE_PRESET" --label "$CONFORMANCE_SUITE"

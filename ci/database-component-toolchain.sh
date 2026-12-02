@@ -2,7 +2,7 @@
 set -euo pipefail
 tool="$1"
 out="$2"
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$out/wit"
 # Use the actual shipped WIT definitions, not a second fixture interface.
 # Add only a test export world to the copied package.

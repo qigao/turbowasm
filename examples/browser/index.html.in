@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>$title</title>
+</head>
+<body>
+  <main>
+    <h1>$title</h1>
+    <pre id="result"></pre>
+  </main>
+  <script type="module">
+$caller
+
+    const result = document.querySelector("#result");
+    try {
+      const bytes = Uint8Array.from(atob("$wasm_base64"), byte => byte.charCodeAt(0));
+      const { instance } = await WebAssembly.instantiate(bytes, {});
+      result.textContent = run(instance.exports);
+    } catch (error) {
+      result.textContent = error.message;
+      throw error;
+    }
+  </script>
+</body>
+</html>

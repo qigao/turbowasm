@@ -6,7 +6,7 @@ on:
       - "wasm/tests/wasi02/fixtures/src/**"
       - "wasm/tests/wasi02/fixtures/generated/**"
       - ".github/workflows/wasi02-fixture-generator.yml"
-      - "cmake/ci/download-wasm-tools.sh"
+      - "ci/download-wasm-tools.sh"
   push:
     branches:
       - master
@@ -14,7 +14,7 @@ on:
       - "wasm/tests/wasi02/fixtures/src/**"
       - "wasm/tests/wasi02/fixtures/generated/**"
       - ".github/workflows/wasi02-fixture-generator.yml"
-      - "cmake/ci/download-wasm-tools.sh"
+      - "ci/download-wasm-tools.sh"
   workflow_dispatch:
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tool="$(bash cmake/ci/download-wasm-tools.sh "$RUNNER_TEMP/wasm-tools")"
+          tool="$(bash ci/download-wasm-tools.sh "$RUNNER_TEMP/wasm-tools")"
           echo "WASM_TOOLS=$tool" >> "$GITHUB_ENV"
 
       - name: Generate Component binaries

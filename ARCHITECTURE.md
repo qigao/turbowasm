@@ -3167,10 +3167,10 @@ read-result preallocation failure before consumption, one-shot wait rejection,
 every destroy order,
 generation exhaustion and whole-domain teardown. Add existing installed C/C++
 consumer wasm/tests for the new targets and full public async socket round trips.
-Run the configured CTest graph on Windows/Linux/macOS, ASan locally, and MIR
+Run the configured Slate test graph on Windows/Linux/macOS, ASan locally, and MIR
 execution fixtures on Linux/macOS. Android qualification is build/install until
 a runtime runner exists. CI builds the complete configured graph and runs wasm/tests
-through CTest. No gate is advertised through placeholder methods.
+through the formal test runner.
 
 Before publication, the build options can keep new gates private. After a gate
 is published, disable its optional target/capability as the rollback path and
@@ -3256,7 +3256,7 @@ from source instead of restoring metadata validated by the previous rules.
 Artifact schema 2 retains recursion groups, supertypes, composite kinds and
 packed/mutable fields; schema 1 caches must be regenerated from source. Previous
 heap-kind numeric values are preserved. Type dependency depth is bounded by the
-`TURBOWASM_TYPE_DEPENDENCY_LIMIT` CMake setting (default 256).
+`TURBOWASM_TYPE_DEPENDENCY_LIMIT` compile-time limit (default 256).
 
 Core 3.0 includes recursive type groups, declared subtyping, GC structures and
 arrays, typed function references, and 64-bit table addresses. Function-only
@@ -3858,14 +3858,11 @@ host must initialize once before using business exports. There is no implicit
 explicitly release persistent objects and flush output in their close export;
 destroying an instance does not run `atexit` handlers.
 
-The installed CMake entry `turbowasm_add_c_reactor(name SOURCES ... EXPORTS ...)`
-selects this CRT. `turbowasm_add_c_guest_library(name SOURCES ...)` compiles a
-Wasm archive. Both accept `INCLUDE_DIRECTORIES` and `COMPILE_OPTIONS`; programs
-also accept `LIBRARIES` naming guest library targets or explicit archive paths.
-The existing `turbowasm_add_c_guest(name source)` accepts the same additional
-program arguments without changing old callers. Guest targets do not link
-native Salts archives. Object depfiles preserve header rebuilds, and archives
-are rebuilt from their exact source list so removed members cannot survive.
+The installed guest builder selects the Reactor CRT with `--kind reactor`.
+Use `--kind archive` to build a Wasm library, then pass it using `--library`.
+Each Slate task declares its source, headers, startup object and archive
+dependencies. An archive is built from the current source list.
+[Guest SDK usage](README.md#local-c11-guest-sdk)
 
 The embedding example owns each instance's lifecycle and borrows its module,
 source bytes, providers and capabilities. It rejects a Wasm start section and
@@ -4122,26 +4119,13 @@ their own child work before close and release persistent objects afterwards.
 A fatal group is host-teardown-only after actual child terminals; guest code
 cannot recover damaged locks or publish missing guest terminal records.
 
-`TURBOWASM_BUILD_METALLIC_THREADS` is an OFF-by-default root CMake option,
-requiring the Metallic guest SDK and WASIThreads adapter. Its installation adds
-separate thread headers, `metallic-threaded.a`, command/Reactor CRT objects and
-profile metadata; it does not replace existing single-thread files. The guest
-helpers accept an additive `THREADS` flag for commands, Reactors and static
-libraries, including `turbowasm_add_cmeta_guest_library(name source_dir THREADS)`.
-Threaded library targets carry an ABI/profile property; threaded programs reject
-single-thread or unannotated absolute archives before linking. Existing absolute
-archive support remains available to the single-thread helper. Compiler/linker
-settings select wasm32 atomics, bulk memory, native TLS, standard EH/SJLJ and
-imported `env.memory` with a declared maximum. Initial memory is 1 MiB, maximum
-16 MiB, root shadow stack 256 KiB; existing bounded child/TSS limits remain.
-All threaded objects must relink together; mixing CRT, TLS or libc profiles is
-unsupported. CMeta metadata remains guest-local, with native thunks excluded.
-The concrete property is `TURBOWASM_GUEST_PROFILE`, with
-`metallic-wasm32-single-v1` and `metallic-wasm32-threads-v1` values. Installed
-thread headers, archives, CRTs and `TurboWasmGuestThreads.cmake` live under
-`share/turbowasm/guest/threaded`; package metadata exposes
-`TurboWasm_HAS_METALLIC_THREADS`. The configuration rejects THREADS when profile
-metadata is absent. Custom compile options must not override its ABI flags.
+The `guests` preset installs both Metallic profiles. The guest builder's
+`--threaded` selector enables wasm32 atomics, bulk memory, native TLS and
+standard EH/SJLJ. The link needs the threaded CRT and archives. All objects in
+that link share the Wasm profile. Threaded guests import `env.memory` with
+1 MiB initial memory and a 16 MiB maximum. The root shadow stack is 256 KiB.
+CMeta metadata remains guest-local. The threaded archives and CRTs are in
+`share/turbowasm/guest/threaded/lib`.
 
 The separate threaded CRT initializes shared data/TLS through the metered Wasm
 start, then claims root initialization once, seeds the allocator, initializes
@@ -4762,7 +4746,7 @@ opcode. `app_clock_define(linker, clock)` is now an application example facade,
 not an installed TurboWasm Runtime API. The guest SDK's `<import.h>`
 provides `TURBOWASM_IMPORT(module, name)` without changing the wire ABI. It uses
 Clang's Wasm import attributes and rejects native compilation. The existing
-guest CMake helper supplies this include directory both in-tree and installed.
+Slate guest tasks and the staged guest builder supply this include directory.
 
 The embedding host composes a fresh linker for each distinct consumer policy,
 registers the allowed modules with that consumer's contexts, then creates the
@@ -4989,8 +4973,8 @@ module admission, and connection errors against a real Chttp server. Method wasm
 verify all five additional wire methods, HEAD/204 empty responses, host Content-Type,
 empty/binary/aliased inputs, exact request capacity and overflow, request and write
 output bounds, per-method grants, no implicit write replay, and POST timeout/drain
-followed by reuse. They run via
-`ctest --preset win-http-guest-user -R turbowasm_guest_http_test --output-on-failure`.
+followed by reuse. The `http-guest-tests` preset selects that fixture. It requires a server fixture
+using the public Chttp lifecycle for the current SDK.
 Local Windows ASan verification passed all 21 HTTP scenarios and seven adjacent
 clock/linker/host-function/interruption/memory CTests. The native HTTP executable
 and standalone guest also compiled. The ordinary Metallic preset reconfigured
