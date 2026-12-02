@@ -118,7 +118,7 @@
       "hostOs": "macos",
       "cc": "clang",
       "cxx": "clang++",
-      "ar": "ar",
+      "ar": "${envPath:TURBOWASM_MACOS_LLVM_AR}",
       "ld": "clang++"
     },
     "android-x64": {

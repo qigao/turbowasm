@@ -15,6 +15,12 @@
 - The locked LLVM-MinGW compiler builds the Windows host. Use
   `TURBOWASM_GUEST_LLVM_ROOT` for a separate LLVM with the Wasm backend
   and SJLJ support. LLVM 21.1.1 passed the 15 Metallic guest tests.
+- The Linux MIR port needs `<stdarg.h>` before the MIR headers declare
+  `va_list`. On macOS, Slate passes response files to the archiver. Set
+  `TURBOWASM_MACOS_LLVM_AR` to `llvm-ar` and use Apple Clang for compilation.
+- The database Component generator in `ci/` resolves its repository root
+  one directory above the script. It reads the shipped WIT and fixture WAT
+  from that checkout.
 - The Windows MIR conformance runner exited with `0xc00000fd` in
   `br_table.wast` at the default process stack size. The spec runners
   reserve 8 MiB on Windows. `slate test --preset conformance --label conformance`

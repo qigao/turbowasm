@@ -14,7 +14,9 @@ restore helper for installed ports and the Windows LLVM-MinGW compiler.
 
 Linux x64 and ARM64 use `littlefs`, Windows x64 and macOS ARM64 use
 `tests`, and Windows ARM64 uses `windows-arm64-tests`. MIR is internal
-and is qualified on profiles with a published MIR port. Desktop jobs run
+and is qualified on profiles with a published MIR port. The macOS runner
+uses Apple Clang and selects `llvm-ar` from its Homebrew LLVM 18 toolchain
+through `TURBOWASM_MACOS_LLVM_AR`. Desktop jobs run
 the `native` label. The Linux x64 job also runs the `mysql-live` and
 `redis-live` labels against disposable loopback services. It builds a
 separate `asan-ubsan` graph for the `database-sanitizer` label and the

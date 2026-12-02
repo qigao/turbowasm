@@ -2,6 +2,7 @@
   "env": [
     "ANDROID_NDK_HOME",
     "LLVM_MINGW_ROOT",
+    "TURBOWASM_MACOS_LLVM_AR",
     "VCPKG_INSTALLED_DIR",
     "SALTS_BASE_ROOT",
     "CMETA_ROOT",

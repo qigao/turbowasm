@@ -786,6 +786,9 @@ slate install --preset release --components runtime,dev --prefix out/stage
 | macOS ARM64 | `tests` | Apple Clang |
 | Android x64 and ARM64 | `android-x64` or `android-arm64` | Android NDK Clang on Linux x64, API 26 |
 
+On macOS, set `TURBOWASM_MACOS_LLVM_AR` to the absolute path of
+`llvm-ar` for Slate's archive response files.
+
 `slate test --preset tests --list` lists the tests selected by a preset.
 Use `--filter` for a name substring or `--label` for an exact label. The
 `native` label runs desktop tests without external services. The Linux x64

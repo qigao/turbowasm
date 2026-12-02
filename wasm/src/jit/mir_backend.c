@@ -15,9 +15,6 @@
 #include "../validation_context.h"
 #include "../validate_type.h"
 
-#include <mir-gen.h>
-#include <mir.h>
-
 #include <float.h>
 #include <math.h>
 #include <stdarg.h>
@@ -25,6 +22,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <mir-gen.h>
+#include <mir.h>
 
 enum {
     TURBOWASM_MIR_CODE_MEMORY_LIMIT = 8u * 1024u * 1024u
