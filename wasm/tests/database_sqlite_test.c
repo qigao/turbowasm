@@ -83,12 +83,11 @@ static const uint8_t first_page[]={
  * plugin dependency directory. Admit the selected SDK and dynamic vcpkg
  * triplet bin roots, including the SQLite driver dependency closure.
  * Keep these cookies alive through the final ORM runtime/plugin unload. */
-static DLL_DIRECTORY_COOKIE add_runtime_bin(const char *variable,const char *target) {
+static DLL_DIRECTORY_COOKIE add_runtime_bin(const char *variable) {
     const char *root=getenv(variable);
     assert(root&&*root);
     char path[4096];
-    int n=target?snprintf(path,sizeof path,"%s/%s/bin",root,target):
-        snprintf(path,sizeof path,"%s/bin",root);
+    int n=snprintf(path,sizeof path,"%s/bin",root);
     assert(n>0&&(size_t)n<sizeof path);
     wchar_t wide[4096];
     int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,wide,
@@ -248,7 +247,7 @@ static void qualify_independent_alias(const turbowasm_module *module,
     assert(remove(filename)==0);
 }
 
-#if defined(TW_DB_TEST_COMPONENT) && (defined(TW_DB_COMPONENT_TOOLCHAIN_PATH) || defined(TW_DB_COMPONENT_C_PATH))
+#ifdef TW_DB_TEST_COMPONENT
 static uint8_t *read_component_file(const char *path,size_t *out_size) {
     FILE *client=fopen(path,"rb");assert(client);
     assert(fseek(client,0,SEEK_END)==0);long length=ftell(client);assert(length>0);
@@ -258,9 +257,6 @@ static uint8_t *read_component_file(const char *path,size_t *out_size) {
     *out_size=(size_t)length;
     return bytes;
 }
-#endif
-
-#ifdef TW_DB_COMPONENT_C_PATH
 static turbowasm_status inventory_wall_clock(void *context,uint64_t *seconds,uint32_t *nanos) {
     unsigned *calls=context;
     ++*calls;
@@ -328,18 +324,16 @@ int main(void) {
     n=snprintf(other_filename,sizeof other_filename,"%s/turbowasm-db-other-%d.sqlite",cwd,process_id());
     assert(n>0&&(size_t)n<sizeof other_filename);
 #ifdef _WIN32
-    const char *triplet=getenv("VCPKG_TARGET_TRIPLET");
-    assert(triplet&&*triplet);
     /* Match the release producer's selected runtime closure. Its Windows
        LLVM-MinGW triplets are dynamic: sqlite3 and its dependencies live in
        the vcpkg triplet bin, not in the TurboDB SDK. Do not search PATH or
        the other architecture's installed tree. */
     const DLL_DIRECTORY_COOKIE sdk_dirs[]={
-        add_runtime_bin("TURBODB_ROOT",NULL),
-        add_runtime_bin("SALTS_BASE_ROOT",NULL),
-        add_runtime_bin("SALTS_UTILS_ROOT",NULL),
-        add_runtime_bin("SALTSCORE_ROOT",NULL),
-        add_runtime_bin("VCPKG_INSTALLED_DIR",triplet)
+        add_runtime_bin("TURBODB_ROOT"),
+        add_runtime_bin("SALTS_BASE_ROOT"),
+        add_runtime_bin("SALTS_UTILS_ROOT"),
+        add_runtime_bin("SALTSCORE_ROOT"),
+        add_runtime_bin("TURBOWASM_TEST_VCPKG_TRIPLET_DIR")
     };
 #endif
     host_database(driver,filename,NULL,0);
@@ -589,17 +583,19 @@ int main(void) {
     /* A fresh trusted connection after native join proves commit persisted
        and both explicit rollback and the original Core shutdown rollback did not. */
     host_database(driver,filename,expected,3);
-#ifdef TW_DB_COMPONENT_TOOLCHAIN_PATH
-    size_t size=0;
-    uint8_t *bytes=read_component_file(TW_DB_COMPONENT_TOOLCHAIN_PATH,&size);
-    qualify_component_guest(&policy,&cap,&composition,bytes,size,"run",6,0);
-    free(bytes);
-    host_database(driver,filename,expected,3);
-#endif
-#ifdef TW_DB_COMPONENT_C_PATH
-    qualify_inventory_component(TW_DB_COMPONENT_C_PATH,driver,filename);
-    host_database(driver,filename,expected,4);
-#endif
+    const char *toolchain_path=getenv("TW_DB_COMPONENT_TOOLCHAIN_PATH");
+    if(toolchain_path) {
+        size_t size=0;
+        uint8_t *bytes=read_component_file(toolchain_path,&size);
+        qualify_component_guest(&policy,&cap,&composition,bytes,size,"run",6,0);
+        free(bytes);
+        host_database(driver,filename,expected,3);
+    }
+    const char *inventory_path=getenv("TW_DB_COMPONENT_C_PATH");
+    if(inventory_path) {
+        qualify_inventory_component(inventory_path,driver,filename);
+        host_database(driver,filename,expected,4);
+    }
 #endif
     assert(remove(filename)==0);
 #ifdef _WIN32

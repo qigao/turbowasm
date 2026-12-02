@@ -4,12 +4,14 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 import tarfile
+import zipfile
 
 ROOT = Path.cwd()
-LOCK = json.loads((ROOT / "cmake/ci/sdk-lock.json").read_text(encoding="utf-8"))
+LOCK = json.loads(Path(__file__).with_name("sdk-lock.json").read_text(encoding="utf-8"))
 profile = sys.argv[1]
 triplet = sys.argv[2]
 selected = LOCK["profiles"][profile]
@@ -47,6 +49,35 @@ def run(*args):
 
 def write_json(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+
+
+def restore_slate():
+    system = os.environ.get("RUNNER_OS", platform.system()).lower()
+    if system == "darwin":
+        system = "macos"
+    machine = os.environ.get("RUNNER_ARCH", platform.machine()).lower()
+    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(machine, machine)
+    rid = f"{system}-{arch}"
+    version = LOCK["slate"]["version"]
+    asset = LOCK["slate"]["assets"][rid]
+    url = f"https://github.com/qigao/slates-build/releases/download/v{version}/{asset['name']}"
+    archive = acquire({**asset, "url": url})
+    prefix = deps / f"slate-{version}-{rid}"
+    if prefix.exists():
+        raise FileExistsError(prefix)
+    if system == "windows":
+        with zipfile.ZipFile(archive) as distribution:
+            distribution.extractall(deps)
+        executable = prefix / "bin/slate.exe"
+    else:
+        with tarfile.open(archive) as distribution:
+            distribution.extractall(deps, filter="data")
+        executable = prefix / "bin/slate"
+    actual = subprocess.check_output([executable, "--version"], text=True).strip()
+    if actual != f"slate {version}":
+        raise ValueError(f"Expected Slate {version}, received {actual}")
+    return executable.parent
+
 
 # The lock binds each release to a successful producer at its exact source commit.
 # At lock creation, the release API's canonical URLs, sizes, digests and
@@ -99,24 +130,14 @@ if profile.startswith("windows-llvm-mingw-"):
     env["LLVM_MINGW_ROOT"] = json.loads((compiler_root / "receipt.json").read_text(encoding="utf-8"))["root"]
     env["LLVM_MINGW_TARGET"] = target
 
-env["LLVM_NATIVE_TARGET_TRIPLET"] = triplet
-stage = (ROOT / "stage" / profile).as_posix()
-for key in ("LLVM_NATIVE_INSTALL_PREFIX", "LLVM_MINGW_X64_INSTALL_PREFIX",
-            "LLVM_MINGW_ARM64_INSTALL_PREFIX", "ANDROID_X64_INSTALL_PREFIX", "ANDROID_ARM64_INSTALL_PREFIX"):
-    env[key] = stage
+slate_bin = restore_slate()
 
 with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
     for key, value in env.items():
         output.write(f"{key}={str(value).replace(chr(92), '/')}\n")
-# Native tests need the DLL/shared-library search roots of the complete SDK set.
-roots = [env[p["root"]] for p in LOCK["packages"]]
-if profile.startswith("windows-"):
-    with Path(os.environ["GITHUB_PATH"]).open("a", encoding="utf-8") as output:
-        for root in roots:
-            output.write(f"{root}/bin\n")
+# Keep the LLVM host tools available to Windows scripts.
+with Path(os.environ["GITHUB_PATH"]).open("a", encoding="utf-8") as output:
+    output.write(f"{slate_bin.as_posix()}\n")
+    if profile.startswith("windows-"):
         output.write(f"{env['LLVM_MINGW_ROOT']}/bin\n")
         output.write(f"{env['LLVM_MINGW_ROOT']}/{env['LLVM_MINGW_TARGET']}/bin\n")
-elif not profile.startswith("android-"):
-    variable = "DYLD_LIBRARY_PATH" if profile.startswith("macos-") else "LD_LIBRARY_PATH"
-    with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
-        output.write(f"{variable}={os.pathsep.join(root + '/lib' for root in roots)}\n")

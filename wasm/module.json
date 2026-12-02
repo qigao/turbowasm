@@ -18,15 +18,17 @@
           "src"
         ],
         "deps": [
-          "turbowasm_database_worker",
-          "turbowasm_database_core",
-          "turbowasm",
           "turbodb_orm",
           "turbodb_redis",
-          "saltsbase_core",
-          "cmeta_cflow"
+          "saltsbase_core"
         ]
-      }
+      },
+      "public": {
+        "deps": [
+          "turbowasm_database_worker"
+        ]
+      },
+      "install": {}
     },
     "turbowasm_database_worker": {
       "kind": "static",
@@ -40,12 +42,16 @@
           "src"
         ],
         "deps": [
-          "turbowasm_database_core",
-          "turbowasm",
-          "cmeta_cflow",
           "saltsbase_core"
         ]
-      }
+      },
+      "public": {
+        "deps": [
+          "turbowasm_database_core",
+          "cmeta_cflow"
+        ]
+      },
+      "install": {}
     },
     "turbowasm": {
       "kind": "static",
@@ -126,7 +132,37 @@
             "to": "include"
           }
         ]
-      }
+      },
+      "variants": [
+        {
+          "when": {
+            "os": [
+              "linux",
+              "macos",
+              "android"
+            ]
+          },
+          "private": {
+            "libs": [
+              "m"
+            ]
+          }
+        },
+        {
+          "when": { "os": "linux" },
+          "private": { "linkFlags": ["-Wl,--disable-new-dtags"] }
+        },
+        {
+          "when": {
+            "os": "android"
+          },
+          "private": {
+            "linkFlags": [
+              "-Wl,--as-needed,-z,noexecstack,-z,relro,-z,now,-z,max-page-size=16384"
+            ]
+          }
+        }
+      ]
     },
     "turbowasm_component": {
       "kind": "static",
@@ -144,7 +180,8 @@
         "deps": [
           "turbowasm"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi02_core": {
       "kind": "static",
@@ -195,7 +232,8 @@
           "turbowasm",
           "cmeta_cflow"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_native_io": {
       "kind": "static",
@@ -209,7 +247,8 @@
           "turbowasm",
           "saltsbase_native_io"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi02_streams_core": {
       "kind": "static",
@@ -307,7 +346,8 @@
         "deps": [
           "saltsbase_core"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi02_fs_core": {
       "kind": "static",
@@ -379,7 +419,8 @@
         "defines": {
           "TURBOWASM_WASI02_HAS_FILESYSTEM": "1"
         }
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi02_io": {
       "kind": "static",
@@ -397,7 +438,8 @@
         "deps": [
           "saltsbase_core"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi02_cnet": {
       "kind": "static",
@@ -419,7 +461,8 @@
         "defines": {
           "TURBOWASM_WASI02_NATIVE_TCP": "1"
         }
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi_cnet": {
       "kind": "header_only",
@@ -428,7 +471,8 @@
           "turbowasm_wasi",
           "turbowasm_wasi02_cnet"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi_host_fs": {
       "kind": "static",
@@ -446,12 +490,16 @@
         "deps": [
           "saltsbase_core"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi_littlefs": {
       "kind": "static",
       "when": {
-        "config": "littlefs"
+        "config": [
+          "littlefs",
+          "asan-ubsan"
+        ]
       },
       "sources": {
         "files": [
@@ -469,7 +517,8 @@
         "requiredIncludeDirs": [
           "${envPath:TURBOWASM_LITTLEFS_SOURCE_DIR}"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi_native_io": {
       "kind": "static",
@@ -483,7 +532,8 @@
           "turbowasm_wasi",
           "turbowasm_native_io"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_wasi_threads": {
       "kind": "static",
@@ -502,7 +552,8 @@
         "deps": [
           "saltsbase_core"
         ]
-      }
+      },
+      "install": {}
     },
     "turbowasm_mir_backend": {
       "kind": "static",
@@ -523,12 +574,27 @@
         "defines": {
           "TURBOWASM_ENABLE_MIR_JIT": "1"
         }
-      }
+      },
+      "when": {
+        "config": [
+          "release",
+          "debug",
+          "littlefs",
+          "conformance",
+          "core3",
+          "guests",
+          "http-guest-tests",
+          "asan-ubsan",
+          "tsan"
+        ]
+      },
+      "testOnly": true
     },
     "turbowasm_database_core": {
       "kind": "static",
       "sources": {
         "files": [
+          "src/database_codec.c",
           "src/database_wire.c",
           "src/database_policy.c",
           "src/database_lifecycle.c",
@@ -538,11 +604,34 @@
       "private": {
         "includeDirs": [
           "src"
-        ],
+        ]
+      },
+      "public": {
         "deps": [
           "turbowasm"
         ]
-      }
+      },
+      "install": {}
+    },
+    "turbowasm_database_component": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "src/database_component.c"
+        ]
+      },
+      "public": {
+        "deps": [
+          "turbowasm_database_core",
+          "turbowasm_component"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "src"
+        ]
+      },
+      "install": {}
     }
   }
 }

@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
     turbowasm_status status;
 
     if (argc != 2) {
-        fprintf(stderr, "usage: turbowasm <module.wasm>\n");
+        fprintf(stderr, "usage: turbowasm_cli <module.wasm>\n");
         return 2;
     }
 

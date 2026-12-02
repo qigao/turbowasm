@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-CMAKE = ROOT / "CMakeLists.txt"
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / "wasm/module.json"
 
 FORBIDDEN_HEADERS = (
     "windows.h",
@@ -45,30 +46,11 @@ FORBIDDEN_PATTERNS = (
 
 
 def runtime_sources() -> list[Path]:
-    text = CMAKE.read_text(encoding="utf-8")
-    match = re.search(
-        r"add_library\(turbowasm\s+(.*?)\)\s*\n\s*"
-        r"add_library\(TurboWasm::Runtime\s+ALIAS\s+turbowasm\)",
-        text,
-        flags=re.DOTALL,
-    )
-    if match is None:
-        raise RuntimeError("cannot locate canonical turbowasm Runtime source list")
-
-    sources: list[Path] = []
-    for token in re.findall(r"[^\s]+", match.group(1)):
-        token = token.strip('"')
-        if token.startswith("$"):
-            raise RuntimeError(
-                f"Runtime source list contains unresolved expression: {token}"
-            )
-        path = ROOT / token
-        if not path.is_file():
-            raise RuntimeError(f"Runtime source is missing: {token}")
-        sources.append(path)
-    if not sources:
+    manifest = json.loads(MODULE.read_text(encoding="utf-8"))
+    files = manifest["targets"]["turbowasm"]["sources"]["files"]
+    if not files:
         raise RuntimeError("Runtime source list is empty")
-    return sources
+    return [MODULE.parent / name for name in files]
 
 
 def main() -> int:

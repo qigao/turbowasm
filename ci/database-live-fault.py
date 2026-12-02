@@ -1,4 +1,4 @@
-"""Shared real database CTest relay, restricted to the disposable loopback server.
+"""Relay for live database tests restricted to the disposable loopback server.
 
 Forward opaque TCP bytes. Only the native test host controls one dedicated
 fault session over a private Unix socket. Never parse SQL/RESP, terminate

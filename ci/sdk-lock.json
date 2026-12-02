@@ -1,6 +1,36 @@
 {
   "schema": 1,
   "cache": "0.1.9",
+  "slate": {
+    "version": "0.1.21",
+    "assets": {
+      "linux-arm64": {
+        "name": "slate-0.1.21-linux-arm64.tar.gz",
+        "sha256": "dbb09fcf2db9d3b2836131d529664b0112f8e30b4ef7a3274e5fa00dbaf46843",
+        "size": 1972856
+      },
+      "linux-x64": {
+        "name": "slate-0.1.21-linux-x64.tar.gz",
+        "sha256": "e63fe19994cb2d256ef42f99c4d10208f27d670737866d0b5852869a6d60d51a",
+        "size": 2073592
+      },
+      "macos-arm64": {
+        "name": "slate-0.1.21-macos-arm64.tar.gz",
+        "sha256": "e81188f659d300a90002ae7f10b8fc25122f1cbf4fb29cb96d6e7c78ece9d2da",
+        "size": 1585225
+      },
+      "windows-arm64": {
+        "name": "slate-0.1.21-windows-arm64.zip",
+        "sha256": "6260ed1bf45c2b6d87f18c9f4dd3ada91f0746cb1d735712cf2fa111f3792c95",
+        "size": 1678782
+      },
+      "windows-x64": {
+        "name": "slate-0.1.21-windows-x64.zip",
+        "sha256": "0cf9f7e3982ca196a34323f4af83979a7e08ee6668e536665c775d2cebfc914e",
+        "size": 1820274
+      }
+    }
+  },
   "packages": [
     {
       "repo": "salts-base",

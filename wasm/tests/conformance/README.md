@@ -34,61 +34,30 @@ These hooks do not expand the installed Runtime ABI.
 
 ## Reproduce locally
 
-Set `TURBOWASM_CORE3_TOOLS` to the executable and `TURBOWASM_SPEC_ROOT` to the pinned
-checkout. With the usual Salts SDK environment and MSVC developer shell:
+Set `TURBOWASM_CORE3_TOOLS` to the pinned executable and
+`TURBOWASM_SPEC_ROOT` to the pinned spec checkout. Use the SDK for the selected
+native toolchain. [Conformance workflow](../../../.github/workflows/conformance.yml)
 
-```powershell
-cmake --preset win-core3-user
-cmake --build --preset win-core3-user
-ctest --preset win-core3-user --output-on-failure
+```sh
+slate build --preset core3
+slate test --preset core3 --label conformance
 ```
 
-For AddressSanitizer, use `win-core3-asan-user` for all three commands. Run CTest
-from the MSVC developer shell so the ASan runtime DLL is on `PATH`.
-Instrumented native executables and resumable coroutine stacks use an explicit
-8 MiB budget (`TURBOWASM_SANITIZER_STACK_BYTES`): MSVC's default executable stack
-was exhausted by ASan frames before the interpreter's Wasm call-depth trap.
-The ordinary build keeps its existing stack/depth policy.
-On Windows with the Salts 2.1.0 SDK, the complete ASan run at `051d149` passed
-135/135 wasm/tests in 370.34 seconds, including the Core 3.0 gates, GC lifecycle,
-scalar result/call tuples, all atomic descriptors and optional CNet adapter wasm/tests.
-The earlier CNet timeout was a process-launch failure: its CTest `ENVIRONMENT`
-property split Windows `PATH` at semicolons and removed the ASan runtime DLL
-directory. `ENVIRONMENT_MODIFICATION` now prepends SDK paths while preserving
-the launch-time developer-shell environment. The existing adapter test passed
-in 0.14 seconds after the fix.
-The smaller `turbowasm_conformance_core3_references` test gives fast feedback on
-reference control, recursive types, bit operations and validation. Its success
-does not substitute for the full gate. `test_run_core.py` wasm/tests strict failure
-accounting, recursive discovery, integer encodings, alternatives and frontend
-separation without executing Wasm.
+Use `--label core3-references` for the smaller reference regression,
+or `--label core3-mir` for full interpreter/MIR comparison. The
+`driver` label checks the Python test driver independently.
 
 ## CI and legacy proposal gates
 
-`.github/workflows/conformance.yml` runs the full `core3` matrix entry on pull
-requests using `ci-core3-user` with ASan. It pins the specification commit and
-wasm-tools release archive SHA-256. Runtime builds still use the shared Salts SDK,
-vcpkg cache and CMake preset setup. The tool is test-only; Runtime gains no parser
-or validation dependency on wasm-tools. Linux CI results require the workflow to
-run; a local Windows pass does not certify other platforms.
+The CI matrix pins the WebAssembly spec revision, wasm-tools and WABT. The
+`conformance` preset runs Core, MIR comparison and the legacy proposal
+suites with the pinned WABT root in `TURBOWASM_WABT_ROOT`. Use
+`slate test --preset conformance --label threads` to select the
+threads gate. Proposal revisions and selectors are listed in
+`proposals.json`. Component Model provenance is checked separately.
 
-Existing `core`, `mir`, exception-handling, threads, tail-call, custom-page-sizes,
-memory64, extended-const, multi-memory and relaxed-simd entries retain their pinned
-WABT/proposal inputs. Revisions and selectors are in `proposals.json`; MIR
-comparison checks eligible compiled paths against the interpreter. Threads and
-custom page sizes are separate extensions, not additional Core 3.0 requirements.
-Component Model provenance is checked separately by `verify_component_model.py`.
-
-```sh
-cmake --preset ci-core3-user
-cmake --build --preset ci-core3-user
-ctest --preset ci-core3-user -R '^turbowasm_conformance_(driver|core3)$'
-```
-
-CI prepares `SALTS_ROOT`, `VCPKG_ROOT`, `VCPKG_CACHE_REPOSITORY_ROOT`,
-`VCPKG_BINARY_SOURCES`, `VCPKG_OVERLAY_PORTS`, `TURBOWASM_SDK_RID`,
-`TURBOWASM_TRIPLET` and `TURBOWASM_HOST_TRIPLET`. The workflow supplies the pinned
-specification checkout and `TURBOWASM_CORE3_TOOLS` before configuration.
+Historical qualification records below use the commands and toolchains
+from the cited revisions.
 
 ## Memory64 native and shared regression
 

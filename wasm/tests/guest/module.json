@@ -886,8 +886,9 @@
         }
       ]
     },
-    "turbowasm_guest_test": {
+    "turbowasm_guest_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -901,15 +902,24 @@
           "GUEST_BUFFERING_PATH": "\"$builddir/guest/guest_buffering.wasm\"",
           "GUEST_STDIO_FAULTS_PATH": "\"$builddir/guest/guest_stdio_faults.wasm\""
         }
+      }
+    },
+    "turbowasm_guest_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_c11", "guest_numeric", "guest_buffering", "guest_stdio_faults"],
       "test": {
+        "program": "${artifact:turbowasm_guest_test_fixture}",
         "timeout": 120,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_clock_interpreter_test": {
+    "turbowasm_guest_clock_interpreter_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -922,15 +932,24 @@
           "GUEST_CLOCK_PATH": "\"$builddir/guest/guest_clock.wasm\"",
           "GUEST_CLOCK_MODULES_PATH": "\"$builddir/guest/guest_clock_modules.wasm\""
         }
+      }
+    },
+    "turbowasm_guest_clock_interpreter_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_clock", "guest_clock_modules"],
       "test": {
+        "program": "${artifact:turbowasm_guest_clock_interpreter_test_fixture}",
         "timeout": 60,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_clock_mir_test": {
+    "turbowasm_guest_clock_mir_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -944,15 +963,24 @@
           "GUEST_CLOCK_MODULES_PATH": "\"$builddir/guest/guest_clock_modules.wasm\"",
           "TURBOWASM_TEST_MIR": "1"
         }
+      }
+    },
+    "turbowasm_guest_clock_mir_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_clock", "guest_clock_modules"],
       "test": {
+        "program": "${artifact:turbowasm_guest_clock_mir_test_fixture}",
         "timeout": 60,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_reactor_test": {
+    "turbowasm_guest_reactor_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -967,15 +995,24 @@
           "GUEST_SJLJ_OPTIMIZED_PATH": "\"$builddir/guest/guest_sjlj_optimized.wasm\"",
           "GUEST_SJLJ_UNOPTIMIZED_PATH": "\"$builddir/guest/guest_sjlj_unoptimized.wasm\""
         }
+      }
+    },
+    "turbowasm_guest_reactor_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_reactor", "guest_reactor_consumer", "guest_sjlj_optimized", "guest_sjlj_unoptimized"],
       "test": {
+        "program": "${artifact:turbowasm_guest_reactor_test_fixture}",
         "timeout": 60,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_sjlj_mir_test": {
+    "turbowasm_guest_sjlj_mir_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -991,15 +1028,24 @@
           "GUEST_SJLJ_UNOPTIMIZED_PATH": "\"$builddir/guest/guest_sjlj_unoptimized.wasm\"",
           "TURBOWASM_TEST_MIR": "1"
         }
+      }
+    },
+    "turbowasm_guest_sjlj_mir_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_reactor", "guest_reactor_consumer", "guest_sjlj_optimized", "guest_sjlj_unoptimized"],
       "test": {
+        "program": "${artifact:turbowasm_guest_sjlj_mir_test_fixture}",
         "timeout": 120,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_sjlj_mixed_test": {
+    "turbowasm_guest_sjlj_mixed_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -1016,15 +1062,24 @@
           "TURBOWASM_TEST_MIR": "1",
           "TURBOWASM_TEST_MIXED": "1"
         }
+      }
+    },
+    "turbowasm_guest_sjlj_mixed_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_reactor", "guest_reactor_consumer", "guest_sjlj_optimized", "guest_sjlj_unoptimized"],
       "test": {
+        "program": "${artifact:turbowasm_guest_sjlj_mixed_test_fixture}",
         "timeout": 120,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_http_test": {
+    "turbowasm_guest_http_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": "http-guest-tests" },
       "sources": {
@@ -1035,15 +1090,24 @@
         "defines": {
           "GUEST_HTTP_PATH": "\"$builddir/guest/guest_http_cases.wasm\""
         }
+      }
+    },
+    "turbowasm_guest_http_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": "http-guest-tests"
       },
       "runtimeDeps": ["guest_http_cases"],
       "test": {
+        "program": "${artifact:turbowasm_guest_http_test_fixture}",
         "timeout": 60,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_c11_threads_test": {
+    "turbowasm_guest_c11_threads_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -1054,15 +1118,24 @@
         "defines": {
           "GUEST_C11_THREADS_PATH": "\"$builddir/guest/guest_c11_threads.wasm\""
         }
+      }
+    },
+    "turbowasm_guest_c11_threads_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_c11_threads"],
       "test": {
+        "program": "${artifact:turbowasm_guest_c11_threads_test_fixture}",
         "timeout": 90,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_c11_sockets_test": {
+    "turbowasm_guest_c11_sockets_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -1073,15 +1146,24 @@
         "defines": {
           "GUEST_C11_SOCKET_PATH": "\"$builddir/guest/guest_c11_sockets.wasm\""
         }
+      }
+    },
+    "turbowasm_guest_c11_sockets_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_c11_sockets"],
       "test": {
+        "program": "${artifact:turbowasm_guest_c11_sockets_test_fixture}",
         "timeout": 90,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_c11_host_fs_test": {
+    "turbowasm_guest_c11_host_fs_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -1092,15 +1174,25 @@
         "defines": {
           "GUEST_C11_HOST_FS_PATH": "\"$builddir/guest/guest_c11_host_fs.wasm\""
         }
+      }
+    },
+    "turbowasm_guest_c11_host_fs_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_c11_host_fs"],
       "test": {
+        "program": "${artifact:turbowasm_guest_c11_host_fs_test_fixture}",
         "timeout": 90,
+        "environment": ["TMP=$builddir", "TEMP=$builddir", "TMPDIR=$builddir"],
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_thread_abi_test": {
+    "turbowasm_guest_thread_abi_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -1111,15 +1203,24 @@
         "defines": {
           "GUEST_THREAD_ABI_PATH": "\"$builddir/guest/guest_thread_abi.wasm\""
         }
+      }
+    },
+    "turbowasm_guest_thread_abi_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": ["guest_thread_abi"],
       "test": {
+        "program": "${artifact:turbowasm_guest_thread_abi_test_fixture}",
         "timeout": 45,
         "labels": ["guest"]
       }
     },
-    "turbowasm_guest_threaded_profile_test": {
+    "turbowasm_guest_threaded_profile_test_fixture": {
       "kind": "executable",
+      "testOnly": true,
       "extends": ["assertions"],
       "when": { "config": ["guests", "http-guest-tests"] },
       "sources": {
@@ -1136,6 +1237,13 @@
           "GUEST_THREADED_TLS_SIZE_PATH": "\"$builddir/guest/guest_threaded_profile_tls_size.wasm\"",
           "GUEST_THREADED_TLS_ALIGNMENT_PATH": "\"$builddir/guest/guest_threaded_profile_tls_alignment.wasm\""
         }
+      }
+    },
+    "turbowasm_guest_threaded_profile_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {
+        "config": ["guests", "http-guest-tests"]
       },
       "runtimeDeps": [
         "guest_threaded_profile_reactor",
@@ -1146,6 +1254,7 @@
         "guest_threaded_profile_tls_alignment"
       ],
       "test": {
+        "program": "${artifact:turbowasm_guest_threaded_profile_test_fixture}",
         "timeout": 60,
         "labels": ["guest"]
       }

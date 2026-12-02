@@ -5,7 +5,124 @@
     },
     "metallic": {
       "program": "python",
-      "args": ["$root/guest/build_guest.py"]
+      "args": ["$root/guest/build_guest.py", "--llvm-root", "${envPath:TURBOWASM_GUEST_LLVM_ROOT}"]
+    },
+    "browser-c11": {
+      "description": "Compile freestanding C11 as a browser WebAssembly module",
+      "program": "${envPath:TURBOWASM_GUEST_LLVM_ROOT}/bin/clang${host:exe}",
+      "args": [
+        "--target=wasm32-unknown-unknown", "-std=c11", "-pedantic-errors", "-O2",
+        "-ffreestanding", "-nostdlib", "-fuse-ld=lld",
+        "-Wl,--no-entry,--export-memory,--fatal-warnings"
+      ]
+    },
+    "browser-example": {
+      "description": "Build the C11 browser example and its offline HTML page",
+      "steps": [
+        { "program": "slate", "args": ["fs", "mkdir", "$root/out/browser"] },
+        {
+          "tool": "browser-c11",
+          "args": [
+            "$root/examples/browser/uppercase.c",
+            "-Wl,--export=buffer_address,--export=buffer_capacity,--export=uppercase",
+            "-o", "$root/out/browser/uppercase.wasm"
+          ]
+        },
+        {
+          "tool": "python",
+          "args": [
+            "$root/examples/browser/embed_wasm.py",
+            "C11 WebAssembly Example",
+            "$root/examples/browser/uppercase.js",
+            "$root/out/browser/uppercase.wasm",
+            "$root/out/browser/index.html"
+          ]
+        }
+      ]
+    },
+    "web-wasm-sdk": {
+      "description": "Build the single-threaded Metallic and CMeta libraries for WebAssembly",
+      "steps": [
+        {
+          "tool": "metallic",
+          "cwd": "${envPath:TURBOWASM_GUEST_CMETA_SOURCE_DIR}",
+          "args": [
+            "guest", "--kind", "archive", "--compile-option=-pedantic-errors",
+            "--include", "include", "--output", "$root/out/web/sdk/single/cmeta.a",
+            "--source", "src/abi.c",
+            "--source", "src/cmeta.c",
+            "--source", "src/component.c",
+            "--source", "src/container_type.c",
+            "--source", "src/data.c",
+            "--source", "src/declared_type.c",
+            "--source", "src/entry.c",
+            "--source", "src/enum.c",
+            "--source", "src/fingerprint.c",
+            "--source", "src/fixed_array.c",
+            "--source", "src/function.c",
+            "--source", "src/infer.c",
+            "--source", "src/interface.c",
+            "--source", "src/invokable.c",
+            "--source", "src/manifest_view.c",
+            "--source", "src/object.c",
+            "--source", "src/operation.c",
+            "--source", "src/type_identity.c",
+            "--source", "src/vector.c"
+          ]
+        },
+        {
+          "tool": "metallic",
+          "args": ["sdk", "--profile", "single", "--output", "$root/out/web/sdk"]
+        }
+      ]
+    },
+    "web-wasm": {
+      "description": "Link C11 sources with Metallic and CMeta as an import-free browser module",
+      "tool": "metallic",
+      "args": [
+        "web", "--compile-option=-pedantic-errors",
+        "--include", "${envPath:TURBOWASM_GUEST_CMETA_SOURCE_DIR}/include",
+        "--crt", "$root/out/web/sdk/single/crt1-reactor.o",
+        "--library", "$root/out/web/sdk/single/cmeta.a",
+        "--library", "$root/out/web/sdk/single/metallic.a"
+      ]
+    },
+    "web-wasm-example": {
+      "description": "Build the Metallic and CMeta example and its offline HTML page",
+      "steps": [
+        { "tool": "web-wasm-sdk" },
+        {
+          "tool": "web-wasm",
+          "args": [
+            "--source", "$root/examples/browser/point.c",
+            "--export", "point_field_size",
+            "--export", "point_length",
+            "--output", "$root/out/web/point.wasm"
+          ]
+        },
+        {
+          "tool": "python",
+          "args": [
+            "$root/examples/browser/embed_wasm.py",
+            "Metallic and CMeta in WebAssembly",
+            "$root/examples/browser/point.js",
+            "$root/out/web/point.wasm",
+            "$root/out/web/index.html"
+          ]
+        }
+      ]
+    },
+    "database-guest-cc": {
+      "program": "clang",
+      "args": [
+        "--target=wasm32-unknown-unknown", "-std=c11", "-ffreestanding",
+        "-fno-builtin", "-fno-lto", "-O2",
+        "-I", "$root/guest/include", "-I", "$root/wasm/include"
+      ]
+    },
+    "database-guest-link": {
+      "program": "clang",
+      "args": ["--target=wasm32-unknown-unknown", "-nostdlib", "-fuse-ld=lld"]
     }
   }
 }

@@ -262,7 +262,7 @@ static inline void qualify_component_guest_with_wasi(const tw_db_policy *grants,
         &component,bytes,length,runtime_config);
     if(status!=TURBOWASM_OK)fprintf(stderr,"Database Component load failed: %d\n",(int)status);
     assert(status==TURBOWASM_OK);
-#ifdef TW_DB_COMPONENT_C_PATH
+#ifdef TW_DB_TEST_COMPONENT_WASI
     if(wasi) {
         assert(turbowasm_component_instance_create_with_host_imports(
             &instance,&component,&imports,1)==TURBOWASM_LINK_ERROR);

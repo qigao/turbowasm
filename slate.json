@@ -4,6 +4,7 @@
     "slates/Tools.json",
     "slates/UserEnvironments.json"
   ],
+  "version": "0.4.0",
   "defaultPreset": "release",
   "styles": {
     "assertions": { "flags": ["-UNDEBUG"] }
@@ -14,7 +15,7 @@
       "cStd": "c11",
       "cxxStd": "c++17",
       "tests": false,
-      "toolchain": "llvm-mingw-x64",
+      "compilePoolDepth": 8,
       "flags": ["-Wall", "-Wextra", "-Wpedantic"]
     },
     "release": {
@@ -46,6 +47,50 @@
     "littlefs": {
       "inherits": "tests",
       "config": "littlefs"
+    },
+    "windows-arm64-tests": {
+      "inherits": "tests",
+      "config": "portable",
+      "targetPlatform": "windows-arm64",
+      "toolchain": "llvm-mingw-arm64"
+    },
+    "android-x64": {
+      "inherits": "release",
+      "config": "portable",
+      "targetPlatform": "android-x64",
+      "toolchain": "android-x64",
+      "hostToolchain": "clang",
+      "flags": [
+        "-Wall", "-Wextra", "-Wpedantic", "-Wformat=2", "-Wundef",
+        "-Wshadow", "-Wcast-align", "-Wunused", "-Wnull-dereference",
+        "-fstack-protector-strong"
+      ]
+    },
+    "android-arm64": {
+      "inherits": "android-x64",
+      "targetPlatform": "android-arm64",
+      "toolchain": "android-arm64"
+    },
+    "asan-ubsan": {
+      "inherits": "debug-tests",
+      "config": "asan-ubsan",
+      "targetPlatform": "linux-x64",
+      "toolchain": "clang",
+      "defines": {
+        "TURBOWASM_RESUMABLE_STACK_SIZE": "8388608"
+      },
+      "options": {
+        "sanitizers": "address,undefined"
+      }
+    },
+    "tsan": {
+      "inherits": "debug-tests",
+      "config": "tsan",
+      "targetPlatform": "linux-x64",
+      "toolchain": "clang",
+      "options": {
+        "sanitizers": "thread"
+      }
     },
     "conformance": {
       "inherits": "tests",

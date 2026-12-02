@@ -10,6 +10,72 @@
           "vcpkgRoot": "${envPath:VCPKG_INSTALLED_DIR}"
         }
       ]
+    },
+    "windows-arm64": {
+      "os": "windows",
+      "arch": "arm64",
+      "toolchains": [
+        {
+          "id": "llvm-mingw-arm64",
+          "vcpkgTriplet": "qigao-arm64-windows-llvm-mingw",
+          "vcpkgRoot": "${envPath:VCPKG_INSTALLED_DIR}"
+        }
+      ]
+    },
+    "linux-x64": {
+      "os": "linux",
+      "arch": "x64",
+      "toolchains": [
+        {
+          "id": "clang",
+          "vcpkgTriplet": "x64-linux",
+          "vcpkgRoot": "${envPath:VCPKG_INSTALLED_DIR}"
+        }
+      ]
+    },
+    "linux-arm64": {
+      "os": "linux",
+      "arch": "arm64",
+      "toolchains": [
+        {
+          "id": "clang",
+          "vcpkgTriplet": "arm64-linux",
+          "vcpkgRoot": "${envPath:VCPKG_INSTALLED_DIR}"
+        }
+      ]
+    },
+    "macos-arm64": {
+      "os": "macos",
+      "arch": "arm64",
+      "toolchains": [
+        {
+          "id": "apple-clang",
+          "vcpkgTriplet": "arm64-osx",
+          "vcpkgRoot": "${envPath:VCPKG_INSTALLED_DIR}"
+        }
+      ]
+    },
+    "android-x64": {
+      "os": "android",
+      "arch": "x64",
+      "toolchains": [
+        {
+          "id": "android-x64",
+          "vcpkgTriplet": "x64-android",
+          "vcpkgRoot": "${envPath:VCPKG_INSTALLED_DIR}"
+        }
+      ]
+    },
+    "android-arm64": {
+      "os": "android",
+      "arch": "arm64",
+      "toolchains": [
+        {
+          "id": "android-arm64",
+          "vcpkgTriplet": "arm64-android",
+          "vcpkgRoot": "${envPath:VCPKG_INSTALLED_DIR}"
+        }
+      ]
     }
   },
   "toolchains": {
@@ -21,7 +87,67 @@
       "cxx": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang++.exe",
       "ar": "${envPath:LLVM_MINGW_ROOT}/bin/llvm-ar.exe",
       "ld": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang++.exe",
-      "runtimeBins": ["${envPath:LLVM_MINGW_ROOT}/x86_64-w64-mingw32/bin/libc++.dll", "${envPath:LLVM_MINGW_ROOT}/x86_64-w64-mingw32/bin/libunwind.dll"]
+      "runtimeBins": [
+        "${envPath:LLVM_MINGW_ROOT}/x86_64-w64-mingw32/bin/libc++.dll",
+        "${envPath:LLVM_MINGW_ROOT}/x86_64-w64-mingw32/bin/libunwind.dll"
+      ]
+    },
+    "llvm-mingw-arm64": {
+      "driver": "llvm-mingw",
+      "hostOs": "windows",
+      "triple": "aarch64-w64-mingw32",
+      "cc": "${envPath:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang.exe",
+      "cxx": "${envPath:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang++.exe",
+      "ar": "${envPath:LLVM_MINGW_ROOT}/bin/llvm-ar.exe",
+      "ld": "${envPath:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang++.exe",
+      "runtimeBins": [
+        "${envPath:LLVM_MINGW_ROOT}/aarch64-w64-mingw32/bin/libc++.dll",
+        "${envPath:LLVM_MINGW_ROOT}/aarch64-w64-mingw32/bin/libunwind.dll"
+      ]
+    },
+    "clang": {
+      "driver": "clang",
+      "hostOs": "linux",
+      "cc": "clang",
+      "cxx": "clang++",
+      "ar": "llvm-ar",
+      "ld": "clang++"
+    },
+    "apple-clang": {
+      "driver": "clang",
+      "hostOs": "macos",
+      "cc": "clang",
+      "cxx": "clang++",
+      "ar": "ar",
+      "ld": "clang++"
+    },
+    "android-x64": {
+      "driver": "clang",
+      "hostOs": "linux",
+      "hostArch": "x64",
+      "triple": "x86_64-linux-android26",
+      "sysroot": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot",
+      "cc": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang",
+      "cxx": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++",
+      "ar": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar",
+      "ld": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++",
+      "runtimeBins": [
+        "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so"
+      ]
+    },
+    "android-arm64": {
+      "driver": "clang",
+      "hostOs": "linux",
+      "hostArch": "x64",
+      "triple": "aarch64-linux-android26",
+      "sysroot": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot",
+      "cc": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang",
+      "cxx": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++",
+      "ar": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar",
+      "ld": "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++",
+      "runtimeBins": [
+        "${envPath:ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+      ]
     }
   }
 }

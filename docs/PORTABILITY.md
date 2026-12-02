@@ -6,7 +6,7 @@ capabilities.
 
 ## Runtime baseline
 
-`TurboWasm::Runtime` requires:
+`turbowasm` requires:
 
 - a C11 compiler and standard integer/size types;
 - the hosted C memory/string subset currently used by Runtime
@@ -33,42 +33,30 @@ the module policy; imported memories/tables retain their provider policy.
 
 | Target | Extra host dependency | Runtime required? |
 | --- | --- | --- |
-| `TurboWasm::Runtime` | Salts CMeta/SIMD; private Coroutine/Platform | yes |
-| `TurboWasm::WASI` | Runtime only | no |
-| `TurboWasm::WASIHostFS` | private `Salts::Core` root-relative filesystem capability | no |
-| `TurboWasm::WASILittleFS` | externally supplied littlefs source | no |
-| `TurboWasm::CFlow` | `Salts::CFlow` | no |
-| `TurboWasm::NativeIO` | `Salts::NativeIO` | no |
-| `TurboWasm::WASINativeIO` | WASI + NativeIO adapters | no |
-| `TurboWasm::WASIThreads` | `Salts::CFlow` + private Platform | no |
+| `turbowasm` | Salts CMeta/SIMD; private Coroutine/Platform | yes |
+| `turbowasm_wasi` | Runtime only | no |
+| `turbowasm_wasi_host_fs` | private `Salts::Core` root-relative filesystem capability | no |
+| `turbowasm_wasi_littlefs` | externally supplied littlefs source | no |
+| `turbowasm_cflow` | `Salts::CFlow` | no |
+| `turbowasm_native_io` | `Salts::NativeIO` | no |
+| `turbowasm_wasi_native_io` | WASI + NativeIO adapters | no |
+| `turbowasm_wasi_threads` | `Salts::CFlow` + private Platform | no |
 | MIR backend | external MIR package/cache | no; not exported by Runtime |
 
 No native fd/HANDLE, MIR type, littlefs type, or NativeIO/CFlow implementation
-type enters the public `TurboWasm::Runtime` ABI.
+type enters the public `turbowasm` ABI.
 
 ## Interpreter-first embedded profile
 
-The supported portability qualification includes an Android arm64-v8a
-cross-build that intentionally disables:
+The Android Slate presets build the interpreter, host adapters and command-line
+tools with NDK Clang. The CI jobs cross-build and stage both ARM64 and x64 at
+API 26. MIR, littlefs and target test executables are outside these presets.
+Android device execution requires a separate run. [Native CI](native-ci.md)
 
-- MIR JIT;
-- CFlow and NativeIO adapters;
-- WASI threads and WASI NativeIO;
-- littlefs;
-- command-line tools;
-- executable wasm/tests/conformance runners.
+## Tools and tests
 
-It builds and installs `TurboWasm::Runtime`, `TurboWasm::WASI`, and
-`TurboWasm::WASIHostFS`, then cross-compiles installed-package consumers with
-the Android NDK. This is the canonical non-desktop, interpreter-first
-qualification. Android binaries are not executed on the Linux CI host.
-
-## Tools and wasm/tests are not Runtime requirements
-
-Developer tools and conformance wasm/tests may use host stdio/filesystem APIs such
-as `fopen`, and some wasm/tests contain explicit Win32/POSIX setup code. Those
-dependencies are outside the installed Runtime library and are disabled by the
-embedded Android profile.
+Developer tools and conformance tests may use host stdio, filesystem or OS
+setup APIs. The runtime target keeps those dependencies in host adapters.
 
 The DataBind CMeta adapter-plan generator is also tooling-only. The checked
 Preview1 plan is plain C11 data; normal Runtime/WASI consumers do not link
@@ -89,7 +77,6 @@ implicitly gain that host service.
 
 ## Dependency acquisition
 
-CMake package discovery is intentionally unversioned. CI restores current
-published SDK/package artifacts and validates target/capability presence.
-TurboWasm CMake must not add numeric dependency versions or `EXACT` package
-constraints.
+Slate consumes ABI-matched installed SDKs. CI verifies every required
+archive against the locked release metadata. Driver, target platform and
+vcpkg triplet come from the selected toolchain. [SDK lock](../ci/sdk-lock.json)

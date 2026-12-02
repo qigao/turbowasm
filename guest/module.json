@@ -1,5 +1,19 @@
 {
   "targets": {
+    "turbowasm_database_guest_sdk": {
+      "kind": "header_only",
+      "install": {
+        "assets": [
+          { "from": "wit/database.wit", "to": "share/turbowasm/database-guest/wit" },
+          { "from": "include/turbodb/db.h", "to": "share/turbowasm/database-guest/include/turbodb" },
+          { "from": "src/database_imports.c", "to": "share/turbowasm/database-guest/src" },
+          { "from": "src/database_requests.c", "to": "share/turbowasm/database-guest/src" },
+          { "from": "../wasm/include/database_types.h", "to": "share/turbowasm/database-guest/include" },
+          { "from": "../wasm/include/database_codec.h", "to": "share/turbowasm/database-guest/include" },
+          { "from": "../wasm/src/database_codec.c", "to": "share/turbowasm/database-guest/src" }
+        ]
+      }
+    },
     "turbowasm_guest_sdk": {
       "kind": "header_only",
       "when": {
@@ -740,6 +754,10 @@
       ],
       "install": {
         "assets": [
+          {
+            "from": "build_guest.py",
+            "to": "share/turbowasm/guest"
+          },
           {
             "from": "metallic/include",
             "to": "share/turbowasm/guest/include"

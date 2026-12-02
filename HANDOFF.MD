@@ -1,5 +1,29 @@
 # Build troubleshooting
 
+## Slate 0.1.21 build and installation
+
+- Use the compiler and SDKs in `ci/sdk-lock.json`. The previous local TurboDB
+  root pointed at a package without the Redis headers. With the locked SDK
+  roots in `.env`, `slate doctor --preset tests` resolves the matching
+  LLVM-MinGW triplet and native test dependencies. The Windows SDK and guest
+  SDK were staged with `slate install --components runtime,dev`.
+- With Slate 0.1.21, an executable's `runtimeDeps` stages shared libraries.
+  A filtered test that needs generated Wasm files uses a `header_only` test
+  target with the executable in `test.program` and fixture producers in
+  `runtimeDeps`. This adds the producer aliases to the test's Ninja target.
+  Verify from a fresh directory with `slate test --preset guest-tests --label guest`.
+- The locked LLVM-MinGW compiler builds the Windows host. Use
+  `TURBOWASM_GUEST_LLVM_ROOT` for a separate LLVM with the Wasm backend
+  and SJLJ support. LLVM 21.1.1 passed the 15 Metallic guest tests.
+- The Windows MIR conformance runner exited with `0xc00000fd` in
+  `br_table.wast` at the default process stack size. The spec runners
+  reserve 8 MiB on Windows. `slate test --preset conformance --label conformance`
+  passed all 12 tests with the pinned WABT and spec checkout. The Core 3.0
+  MIR replay covered 63,970 commands with zero mismatches.
+- Chttp 0.1.8 exposes the public Application lifecycle. The optional
+  `http-guest-tests` fixture still calls the old engine lifecycle and fails
+  compilation. The `guests` preset builds and stages the HTTP client example.
+
 ## Windows x64 locked SDK and database Component verification
 
 The split-SDK restore can finish downloading packages and still fail at
@@ -7,10 +31,11 @@ vcpkg-cache release resolution if its process lacks `GH_TOKEN` or
 `GITHUB_TOKEN`. With GitHub CLI already authenticated, use
 `$env:GH_TOKEN = gh auth token` in the restore process without printing
 the value. Use the locked restore in a fresh build location and load the
-SDK and compiler roots written to `GITHUB_ENV` and `GITHUB_PATH` before
-`cmake --fresh --preset llvm-mingw-x64-release-user`. The matching
-Windows x64 SDKs, compiler and vcpkg cache qualified 248 CTests, including
-SQLite interpreter and MIR with both generated Component fixtures.
+SDK and compiler roots written to `GITHUB_ENV` and `GITHUB_PATH` before the
+build. The matching Windows x64 SDKs qualify the generated WAT and C Components
+with `slate test --preset tests --filter turbowasm_database_sqlite`. Set
+`TW_DB_COMPONENT_TOOLCHAIN_PATH` and `TW_DB_COMPONENT_C_PATH` in the parent
+environment to run both generated fixtures.
 
 The TurboDB 0.1.9 SQLite driver uses the ORM `max_columns` setting for
 `SQLITE_LIMIT_COLUMN` during schema parsing. The inventory Component's
@@ -18,7 +43,7 @@ four-column query opened a five-column table and the lower setting
 returned `OUTCOME_UNKNOWN` on the first write. Set the native limit to
 cover the actual schema, then keep the guest result bounded by its
 named projection, page bytes and row policy. The composed inventory
-passes both SQLite CTests with the native limit set to five.
+passes both SQLite tests with the native limit set to five.
 
 ## Slate 0.1.14 and the split SDKs
 
@@ -126,3 +151,45 @@ type matches the previous sequence representation. The four
 Core-compatible fixed-width time entry points share the existing
 Metallic wait paths. The guest suite covers invalid nanoseconds,
 duration overflow and mutex reacquisition after a condition timeout.
+
+## CMeta 0.1.12 and Metallic in a browser
+
+Clang 21.1.1 accepted the 19 portable CMeta `v0.1.12` source files and both
+guest fixture files with `--target=wasm32-unknown-unknown -std=c11
+-pedantic-errors`. Build that subset from source with the Metallic headers.
+The two remaining units, `core_data.c` and `fast_key.c`, require SaltsBase.
+
+The single-threaded Reactor linked with `crt1-reactor.o`, the Wasm CMeta
+archive and `metallic.a` has zero imports when it exports
+`cmeta_metadata`, `cmeta_calls`, and the three `cmeta_object_*` functions
+from [the existing fixture](wasm/tests/guest/cmeta.c). Call `_initialize()`
+once per instance. Chrome loaded the module from an offline HTML page with
+`WebAssembly.instantiate(bytes, {})` and passed cross-translation-unit
+reflection, checked invocation, and ObjectRef open, read and release.
+
+Adding the fixture's `cmeta_alignment` export retains the failure path in
+`cmeta_data_temp_close`. That calls Metallic's `abort`, which imports
+`wasi_snapshot_preview1.proc_exit`. Node instantiated this build with a
+JavaScript import that throws with the exit status and verified the
+512 aligned temporary allocations. Check the final module with
+`WebAssembly.Module.imports` when changing the export list.
+
+The [web build workflow](README.md#build-with-metallic-and-cmeta) builds this
+profile. With the two source and LLVM paths configured, the zero-import
+fixture can be built through the same command that builds application modules.
+
+```powershell
+slate exec web-wasm-sdk
+slate exec web-wasm -- `
+    --source wasm/tests/guest/cmeta.c --source wasm/tests/guest/cmeta_peer.c `
+    --export cmeta_metadata --export cmeta_calls --export cmeta_object_open `
+    --export cmeta_object_read --export cmeta_object_close --output out/web/cmeta.wasm
+```
+
+The web linker rejects an import section before replacing the requested output.
+A build that exported `cmeta_alignment` failed at that check and preserved the
+previous artifact byte for byte. On Windows, compiling the SDK while
+`wasm-ld` was reading the old archive produced `WinError 5` during archive
+replacement. Complete `web-wasm-sdk` before linking modules from the same
+output directory. Slate 0.1.21 resolves `web-wasm-sdk` directly as a named
+step in `web-wasm-example` and finishes it before linking the example.
