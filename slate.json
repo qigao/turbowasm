@@ -4,7 +4,7 @@
     "slates/Tools.json",
     "slates/UserEnvironments.json"
   ],
-  "version": "0.4.0",
+  "version": "0.5.0",
   "defaultPreset": "release",
   "styles": {
     "assertions": { "flags": ["-UNDEBUG"] }
