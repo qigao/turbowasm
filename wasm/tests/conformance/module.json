@@ -20,7 +20,7 @@
       },
       "private": {
         "includeDirs": ["../../src"],
-        "deps": ["turbowasm", "saltsbase_core"]
+        "deps": ["turbowasm", "salts"]
       },
       "variants": [
         { "when": { "os": "windows" }, "private": { "linkFlags": ["-Wl,--stack,8388608"] } }
@@ -37,7 +37,7 @@
       },
       "private": {
         "includeDirs": ["../../src"],
-        "deps": ["turbowasm", "saltsbase_core", "turbowasm_mir_backend"],
+        "deps": ["turbowasm", "salts", "turbowasm_mir_backend"],
         "defines": {
           "TURBOWASM_SPEC_ENABLE_MIR": "1"
         }

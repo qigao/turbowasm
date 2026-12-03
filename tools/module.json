@@ -25,7 +25,7 @@
         "files": ["turbowasm_run.c"]
       },
       "private": {
-        "deps": ["turbowasm_command", "saltsbase_core"]
+        "deps": ["turbowasm_command", "salts"]
       }
     }
   }

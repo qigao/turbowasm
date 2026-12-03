@@ -5,7 +5,7 @@
 #include "module_internal.h"
 #include "runtime_alloc.h"
 
-#include <salts/coro.h>
+#include <coro/coro.h>
 
 #include <stdint.h>
 #include <stdlib.h>

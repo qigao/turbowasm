@@ -218,7 +218,7 @@
       },
       "private": {
         "includeDirs": ["../src"],
-        "deps": ["turbowasm_database_worker", "saltsbase_core"]
+        "deps": ["turbowasm_database_worker", "salts"]
       },
       "test": {
         "labels": ["native", "database-sanitizer"],
@@ -246,7 +246,7 @@
       },
       "private": {
         "includeDirs": ["../src"],
-        "deps": ["turbowasm_database_worker", "saltsbase_core", "turbowasm_mir_backend"],
+        "deps": ["turbowasm_database_worker", "salts", "turbowasm_mir_backend"],
         "defines": {
           "TW_DB_TEST_MIR": "1"
         }
@@ -270,7 +270,7 @@
           "turbowasm_database_component",
           "turbowasm_wasi02",
           "turbodb_orm",
-          "saltsbase_core"
+          "salts"
         ],
         "defines": {
           "TW_DB_TEST_COMPONENT": "1",
@@ -343,7 +343,7 @@
           "turbowasm_database_component",
           "turbowasm_wasi02",
           "turbodb_orm",
-          "saltsbase_core",
+          "salts",
           "turbowasm_mir_backend"
         ],
         "defines": {
@@ -414,10 +414,10 @@
       "sources": {
         "files": ["database_mysql_test.c"]
       },
-      "runtimeDeps": ["salts_cnet"],
+      "runtimeDeps": ["cnet"],
       "private": {
         "includeDirs": ["../src"],
-        "deps": ["turbowasm_database_native", "turbowasm_database_component", "turbodb_orm", "saltsbase_core"],
+        "deps": ["turbowasm_database_native", "turbowasm_database_component", "turbodb_orm", "salts"],
         "defines": {
           "TW_DB_TEST_COMPONENT": "1"
         }
@@ -449,14 +449,14 @@
       "sources": {
         "files": ["database_mysql_test.c"]
       },
-      "runtimeDeps": ["salts_cnet"],
+      "runtimeDeps": ["cnet"],
       "private": {
         "includeDirs": ["../src"],
         "deps": [
           "turbowasm_database_native",
           "turbowasm_database_component",
           "turbodb_orm",
-          "saltsbase_core",
+          "salts",
           "turbowasm_mir_backend"
         ],
         "defines": {
@@ -482,7 +482,7 @@
         "files": ["database_redis_test.c"]
       },
       "runtimeDeps": [
-        "salts_cnet"
+        "cnet"
       ],
       "private": {
         "includeDirs": [
@@ -492,7 +492,7 @@
           "turbowasm_database_native",
           "turbowasm_database_component",
           "turbodb_orm",
-          "saltsbase_core"
+          "salts"
         ],
         "defines": {
           "TW_DB_TEST_COMPONENT": "1",
@@ -538,7 +538,7 @@
         "files": ["database_redis_test.c"]
       },
       "runtimeDeps": [
-        "salts_cnet"
+        "cnet"
       ],
       "private": {
         "includeDirs": [
@@ -548,7 +548,7 @@
           "turbowasm_database_native",
           "turbowasm_database_component",
           "turbodb_orm",
-          "saltsbase_core",
+          "salts",
           "turbowasm_mir_backend"
         ],
         "defines": {

@@ -199,3 +199,67 @@ previous artifact byte for byte. On Windows, compiling the SDK while
 replacement. Complete `web-wasm-sdk` before linking modules from the same
 output directory. Slate 0.1.21 resolves `web-wasm-sdk` directly as a named
 step in `web-wasm-example` and finishes it before linking the example.
+
+The browser workflow also builds with CMeta v0.1.13 from the published
+source archive. All 81 CMeta source and header files under `cmeta/src` and
+`cmeta/include` matched the commit recorded by the SDK lock. Released Slate
+0.1.23 ran `web-wasm-example`. The resulting module had zero imports and
+passed the field reflection and typed distance checks through JavaScript
+`WebAssembly.instantiate`.
+
+## Composing independently published Slate SDKs
+
+Windows x64 direct import of the six v0.1.14-era upstream SDKs failed with
+`runtime staging collision` at `libsalts.dll`. The manifests listed six
+origins for the same filename with three distinct SHA-256 digests. The
+release locks identify the archive bytes independently of their names.
+
+Import producer manifests for SaltsBase SIMD, TinyTest and CSerde and use
+Slate's vcpkg provider for MIR. The remaining cutover depends on upstream
+packages built with Slate's `install.packageDeps` support. Those packages
+retain exact dependency names and versions, publish each runtime at its
+owner, and leave LLVM compiler runtime staging to the consumer toolchain.
+Keep the published lock in use until the replacement SDKs have verified
+release assets for the whole matrix. [CI details](docs/native-ci.md)
+
+With the published lock and Slate 0.1.23 on Windows x64 LLVM-MinGW,
+`slate build --preset tests`, `slate test --preset tests --label native`,
+`slate install --preset tests --components runtime,dev` and
+`slate test --preset guest-tests --label guest` passed. The native and
+guest selections reported 248 and 15 passing targets. The separate
+`http-guest-tests` fixture still requires the server-engine declarations
+omitted by the locked Chttp 0.2.0 SDK.
+
+Use a short checkout or restore root for Windows SDK qualification. The
+vcpkg archive extraction under a deeply nested `out` directory failed while
+writing a PostgreSQL Snowball header. The same locked restore completed
+under `C:/wt/tw-sdk-014-pub` with the released vcpkg-cache helper.
+
+When self-hosting Slate with SaltsUtils 0.1.14, link the released
+`libjinja` and stage `libunicode` from the matching SaltsBase 0.1.15
+SDK. Windows built and installed the first Slate stage successfully, then
+the installed executable exited with `0xc0000135`. Reading the Jinja
+DLL's imports identified `libunicode.dll`. With that runtime staged,
+Windows x64 completed the second self-host stage and Slate's native
+qualification, and the repacked CLI built the SaltsBase SDK.
+
+## Using linked release packages with Slate 0.1.26
+
+The foundation and service declarations follow TurboMedia's `provider.path`
+layout and import the upstream names directly. CNet's shared package exposes
+NativeIO headers, but the WASI CNet adapter calls NativeIO functions and
+declares `native_io` as a link dependency. SaltsBase 0.1.17 supplies the
+coroutine implementation in `salts` and declares it in `coro/coro.h`.
+
+The Windows and Android toolchains stage compiler runtimes from the locked
+SaltsBase SDK. The regex package names those same files, and Slate rejects a
+second staging origin for their destination. TurboDB 0.1.12 retains custom
+root providers for ORM and Tedis because its published metadata still
+lists bundled Salts runtimes.
+
+Verified all seven native lock profiles and their 28 imported manifests
+per profile. On Windows LLVM-MinGW, the complete `tests` build, 248 native
+tests, 15 guest tests and the runtime and dev installation passed.
+`slate exec web-wasm-example` built with the CMeta 0.1.15 source; Node
+instantiated the resulting module with zero imports and verified reflection
+and typed invocation.

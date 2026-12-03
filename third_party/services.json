@@ -1,0 +1,9 @@
+{
+  "targets": {
+    "cnet": {"provider": {"path": "${envPath:SALTSCORE_ROOT}/share/slate/cnet/pkg.json"}},
+    "salts_crypto": {"provider": {"path": "${envPath:SALTSCORE_ROOT}/share/slate/salts_crypto/pkg.json"}},
+    "data_bind": {"provider": {"path": "${envPath:SALTS_UTILS_ROOT}/share/slate/data_bind/pkg.json"}},
+    "chttp_server": {"provider": {"path": "${envPath:CHTTP_ROOT}/share/slate/chttp_server/pkg.json"}},
+    "chttp_client": {"provider": {"path": "${envPath:CHTTP_ROOT}/share/slate/chttp_client/pkg.json"}}
+  }
+}

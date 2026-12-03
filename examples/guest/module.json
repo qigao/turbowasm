@@ -196,7 +196,7 @@
         "files": ["clock_main.c", "clock_host.c", "reactor_session.c"]
       },
       "private": {
-        "deps": ["turbowasm", "saltsbase_core"]
+        "deps": ["turbowasm", "salts"]
       },
       "runtimeDeps": ["guest_clock"]
     },
@@ -207,7 +207,7 @@
         "files": ["http_main.c", "reactor_session.c"]
       },
       "private": {
-        "deps": ["turbowasm_http_example_adapter", "saltsbase_core"]
+        "deps": ["turbowasm_http_example_adapter", "salts"]
       },
       "runtimeDeps": ["guest_http"]
     },

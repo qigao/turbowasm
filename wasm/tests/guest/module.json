@@ -895,7 +895,7 @@
         "files": ["guest_test.c"]
       },
       "private": {
-        "deps": ["turbowasm_command", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm_command", "salts", "tinytest"],
         "defines": {
           "GUEST_C11_PATH": "\"$builddir/guest/guest_c11.wasm\"",
           "GUEST_NUMERIC_PATH": "\"$builddir/guest/guest_numeric.wasm\"",
@@ -927,7 +927,7 @@
       },
       "private": {
         "includeDirs": ["../../../examples/guest"],
-        "deps": ["turbowasm", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm", "salts", "tinytest"],
         "defines": {
           "GUEST_CLOCK_PATH": "\"$builddir/guest/guest_clock.wasm\"",
           "GUEST_CLOCK_MODULES_PATH": "\"$builddir/guest/guest_clock_modules.wasm\""
@@ -957,7 +957,7 @@
       },
       "private": {
         "includeDirs": ["../../../examples/guest", "../../src"],
-        "deps": ["turbowasm", "saltsbase_core", "turbowasm_mir_backend", "saltsbase_tinytest"],
+        "deps": ["turbowasm", "salts", "turbowasm_mir_backend", "tinytest"],
         "defines": {
           "GUEST_CLOCK_PATH": "\"$builddir/guest/guest_clock.wasm\"",
           "GUEST_CLOCK_MODULES_PATH": "\"$builddir/guest/guest_clock_modules.wasm\"",
@@ -988,7 +988,7 @@
       },
       "private": {
         "includeDirs": ["../../../examples/guest"],
-        "deps": ["turbowasm_wasi", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm_wasi", "salts", "tinytest"],
         "defines": {
           "GUEST_REACTOR_PATH": "\"$builddir/guest/guest_reactor.wasm\"",
           "GUEST_REACTOR_CONSUMER_PATH": "\"$builddir/guest/guest_reactor_consumer.wasm\"",
@@ -1020,7 +1020,7 @@
       },
       "private": {
         "includeDirs": ["../../../examples/guest", "../../src"],
-        "deps": ["turbowasm_wasi", "turbowasm_mir_backend", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm_wasi", "turbowasm_mir_backend", "salts", "tinytest"],
         "defines": {
           "GUEST_REACTOR_PATH": "\"$builddir/guest/guest_reactor.wasm\"",
           "GUEST_REACTOR_CONSUMER_PATH": "\"$builddir/guest/guest_reactor_consumer.wasm\"",
@@ -1053,7 +1053,7 @@
       },
       "private": {
         "includeDirs": ["../../../examples/guest", "../../src"],
-        "deps": ["turbowasm_wasi", "turbowasm_mir_backend", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm_wasi", "turbowasm_mir_backend", "salts", "tinytest"],
         "defines": {
           "GUEST_REACTOR_PATH": "\"$builddir/guest/guest_reactor.wasm\"",
           "GUEST_REACTOR_CONSUMER_PATH": "\"$builddir/guest/guest_reactor_consumer.wasm\"",
@@ -1086,7 +1086,7 @@
         "files": ["http_test.c", "../../../examples/guest/reactor_session.c"]
       },
       "private": {
-        "deps": ["turbowasm_http_example_adapter", "chttp_server", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm_http_example_adapter", "chttp_server", "salts", "tinytest"],
         "defines": {
           "GUEST_HTTP_PATH": "\"$builddir/guest/guest_http_cases.wasm\""
         }
@@ -1114,7 +1114,7 @@
         "files": ["c11_threads_test.c"]
       },
       "private": {
-        "deps": ["turbowasm_wasi_threads", "turbowasm_wasi", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm_wasi_threads", "turbowasm_wasi", "salts", "tinytest"],
         "defines": {
           "GUEST_C11_THREADS_PATH": "\"$builddir/guest/guest_c11_threads.wasm\""
         }
@@ -1142,7 +1142,7 @@
         "files": ["../wasi_preview1_cnet_test.c"]
       },
       "private": {
-        "deps": ["turbowasm_wasi_threads", "turbowasm_wasi_cnet", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm_wasi_threads", "turbowasm_wasi_cnet", "salts", "tinytest"],
         "defines": {
           "GUEST_C11_SOCKET_PATH": "\"$builddir/guest/guest_c11_sockets.wasm\""
         }
@@ -1170,7 +1170,7 @@
         "files": ["c11_host_fs_test.c"]
       },
       "private": {
-        "deps": ["turbowasm_wasi_threads", "turbowasm_wasi_host_fs", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm_wasi_threads", "turbowasm_wasi_host_fs", "salts", "tinytest"],
         "defines": {
           "GUEST_C11_HOST_FS_PATH": "\"$builddir/guest/guest_c11_host_fs.wasm\""
         }
@@ -1199,7 +1199,7 @@
         "files": ["thread_abi_test.c"]
       },
       "private": {
-        "deps": ["turbowasm_wasi_threads", "saltsbase_core", "saltsbase_tinytest"],
+        "deps": ["turbowasm_wasi_threads", "salts", "tinytest"],
         "defines": {
           "GUEST_THREAD_ABI_PATH": "\"$builddir/guest/guest_thread_abi.wasm\""
         }
@@ -1228,7 +1228,7 @@
       },
       "private": {
         "includeDirs": ["../../../examples/guest"],
-        "deps": ["turbowasm_wasi_threads", "turbowasm_wasi", "saltsbase_tinytest"],
+        "deps": ["turbowasm_wasi_threads", "turbowasm_wasi", "tinytest"],
         "defines": {
           "GUEST_THREADED_REACTOR_PATH": "\"$builddir/guest/guest_threaded_profile_reactor.wasm\"",
           "GUEST_THREADED_RECURSIVE_PATH": "\"$builddir/guest/guest_threaded_profile_recursive.wasm\"",

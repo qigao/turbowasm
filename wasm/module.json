@@ -20,7 +20,7 @@
         "deps": [
           "turbodb_orm",
           "turbodb_redis",
-          "saltsbase_core"
+          "salts"
         ]
       },
       "public": {
@@ -42,7 +42,7 @@
           "src"
         ],
         "deps": [
-          "saltsbase_core"
+          "salts"
         ]
       },
       "public": {
@@ -116,16 +116,20 @@
         ],
         "deps": [
           "cmeta_cmeta",
-          "saltsbase_simd"
+          "simd"
         ]
       },
       "private": {
         "deps": [
-          "saltsbase_coroutine",
-          "saltsbase_core"
+
+          "salts"
         ]
       },
       "install": {
+        "assets": [
+          { "from": "${envPath:SALTS_BASE_ROOT}/share/licenses/SaltsCore", "to": "share/licenses/SaltsCore" },
+          { "from": "${envPath:CHTTP_ROOT}/share/licenses/Chttp", "to": "share/licenses/Chttp" }
+        ],
         "headers": [
           {
             "from": "include/*.h",
@@ -245,7 +249,7 @@
       "public": {
         "deps": [
           "turbowasm",
-          "saltsbase_native_io"
+          "native_io"
         ]
       },
       "install": {}
@@ -303,7 +307,7 @@
         ],
         "deps": [
           "turbowasm_wasi02_sockets_core",
-          "salts_cnet",
+          "cnet",
           "turbowasm_wasi02_io"
         ]
       },
@@ -344,7 +348,7 @@
       },
       "private": {
         "deps": [
-          "saltsbase_core"
+          "salts"
         ]
       },
       "install": {}
@@ -436,7 +440,7 @@
       },
       "private": {
         "deps": [
-          "saltsbase_core"
+          "salts"
         ]
       },
       "install": {}
@@ -451,18 +455,23 @@
       "public": {
         "deps": [
           "turbowasm_wasi02_io",
-          "salts_cnet"
+          "cnet",
+          "native_io"
         ]
       },
       "private": {
         "deps": [
-          "saltsbase_unicode"
+          "unicode"
         ],
         "defines": {
           "TURBOWASM_WASI02_NATIVE_TCP": "1"
         }
       },
-      "install": {}
+      "install": {
+        "assets": [
+          { "from": "${envPath:SALTSCORE_ROOT}/share/licenses/Crypto", "to": "share/licenses/Crypto" }
+        ]
+      }
     },
     "turbowasm_wasi_cnet": {
       "kind": "header_only",
@@ -488,7 +497,7 @@
       },
       "private": {
         "deps": [
-          "saltsbase_core"
+          "salts"
         ]
       },
       "install": {}
@@ -550,7 +559,7 @@
       },
       "private": {
         "deps": [
-          "saltsbase_core"
+          "salts"
         ]
       },
       "install": {}

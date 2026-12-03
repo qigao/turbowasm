@@ -375,7 +375,8 @@ static site, use `Content-Type: application/wasm`.
 Set `TURBOWASM_GUEST_LLVM_ROOT` to an LLVM 20 or later installation with
 Clang, `wasm-ld`, `llvm-ar` and `llvm-readobj`. Set
 `TURBOWASM_GUEST_CMETA_SOURCE_DIR` to the `cmeta/` directory of the CMeta
-`v0.1.12` source release, which contains `include/` and `src/`.
+`v0.1.15` source archive, which contains `include/` and `src/`.
+[CMeta v0.1.15 release](https://github.com/qigao/cmeta/releases/tag/v0.1.15)
 
 ```sh
 slate exec web-wasm-example
@@ -579,7 +580,7 @@ Slate stages the SDK DLLs beside the executable.
 This command demonstrates GET-only plain HTTP. HTTPS embedders supply a host-owned Chttp
 TLS trust profile. The existing integration test starts its own loopback server.
 Its `http-guest-tests` preset requires the Chttp server-engine declarations used
-by the fixture. The locked Chttp 0.1.8 SDK omits those declarations, so
+by the fixture. The locked CHttp 0.2.3 SDK omits those declarations, so
 `http-guest-tests` currently fails at compile time.
 
 Slate installs the guest headers in `include/` and each Metallic profile's
@@ -766,9 +767,9 @@ the installed `turbowasm` target.
 
 ## Build
 
-Install Slate 0.1.21, Ninja and Python 3.12. Copy `.env.example` to `.env`
-and set the SDK roots for the selected compiler and target. Slate selects
-the native platform by default. [Slate releases](https://github.com/qigao/slates-build/releases/tag/v0.1.21)
+Install Slate 0.1.26, Ninja and Python 3.12. Copy `.env.example` to `.env`
+and use the paths from the locked SDK restore for the selected compiler and
+target. Slate selects the native platform by default. [Slate release](https://github.com/qigao/slates-build/releases/tag/v0.1.26)
 
 ```sh
 slate doctor --preset tests
@@ -805,13 +806,13 @@ presets use the interpreter. The `conformance` and `core3` presets use
 
 ### Upstream dependency versions
 
-The locked SDK set uses vcpkg-cache 0.1.9, SaltsBase 0.1.11, CMeta 0.1.12,
-SaltsUtils 0.1.11, SaltsCNet 0.1.22, Chttp 0.1.8 and TurboDB 0.1.9.
-Restore the vcpkg payload with its shared `resolve-release` and `locked`
-commands. Verify the architecture-specific archives against the release
-inventory before setting the paths in `.env`. Process environment values
-take precedence. The vcpkg triplet comes from the platform's Slate
-toolchain entry. [SDK lock](ci/sdk-lock.json)
+The locked SDK set uses vcpkg-cache 0.1.9, SaltsBase 0.1.17, CMeta 0.1.15,
+SaltsUtils 0.1.16, SaltsCNet 0.1.29, CHttp 0.2.3 and TurboDB 0.1.12.
+The [restore action](.github/actions/restore-sdk/action.yml) uses the
+shared vcpkg `resolve-release` and `locked` commands and emits the SDK
+root paths. Use those paths together in `.env`. Process environment values
+take precedence. The vcpkg triplet comes from the platform's Slate toolchain
+entry. [SDK lock](ci/sdk-lock.json)
 
 ### Install and use the SDK
 
