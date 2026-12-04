@@ -17,7 +17,6 @@ names. The package manifests supply the link inputs, runtime files and
 exact versions of transitive dependencies. The Windows and Android
 toolchains stage their compiler runtimes from the locked SaltsBase SDK so
 that Slate sees the same source paths as the imported SaltsBase packages.
-MIR uses the selected `mir-jit` vcpkg port.
 [SDK imports](../third_party/module.json)
 
 TurboDB supplies the `tedis` and `turbo_orm` package manifests. Those
@@ -28,7 +27,8 @@ manifests and lock together and use a fresh build directory.
 [TurboDB targets](../third_party/turbodb.json)
 
 Linux x64 and ARM64 use `littlefs`, Windows x64 and macOS ARM64 use
-`tests`, and Windows ARM64 uses `windows-arm64-tests`. MIR is internal
+`tests`, and Windows ARM64 uses `windows-arm64-tests`. The internal
+[MIR backend](../wasm/module.json) declares its `mir-jit` vcpkg dependency
 and is qualified on profiles with a published MIR port. The macOS runner
 uses Apple Clang and selects `llvm-ar` from its Homebrew LLVM 18 toolchain
 through `TURBOWASM_MACOS_LLVM_AR`. Desktop jobs run

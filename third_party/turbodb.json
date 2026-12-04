@@ -1,26 +1,6 @@
 {
   "targets": {
     "tedis": {"provider": {"path": "${envPath:TURBODB_ROOT}/share/slate/tedis/pkg.json"}},
-    "turbo_orm": {"provider": {"path": "${envPath:TURBODB_ROOT}/share/slate/turbo_orm/pkg.json"}},
-    "vcpkg_mir": {
-      "provider": {
-        "root": "$vcpkg",
-        "port": "mir-jit"
-      },
-      "testOnly": true,
-      "when": {
-        "config": [
-          "release",
-          "debug",
-          "littlefs",
-          "conformance",
-          "core3",
-          "guests",
-          "http-guest-tests",
-          "asan-ubsan",
-          "tsan"
-        ]
-      }
-    }
+    "turbo_orm": {"provider": {"path": "${envPath:TURBODB_ROOT}/share/slate/turbo_orm/pkg.json"}}
   }
 }
