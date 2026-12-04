@@ -4,13 +4,13 @@
       "kind": "header_only",
       "install": {
         "assets": [
-          { "from": "wit/database.wit", "to": "share/turbowasm/database-guest/wit" },
+          { "from": "wit/database.wit", "to": "share/turbowasm/database-guest/turbodb/wit" },
           { "from": "include/turbodb/db.h", "to": "share/turbowasm/database-guest/include/turbodb" },
-          { "from": "src/database_imports.c", "to": "share/turbowasm/database-guest/src" },
-          { "from": "src/database_requests.c", "to": "share/turbowasm/database-guest/src" },
+          { "from": "src/database_imports.c", "to": "share/turbowasm/database-guest/turbodb/src" },
+          { "from": "src/database_requests.c", "to": "share/turbowasm/database-guest/turbodb/src" },
           { "from": "../wasm/include/database_types.h", "to": "share/turbowasm/database-guest/include" },
           { "from": "../wasm/include/database_codec.h", "to": "share/turbowasm/database-guest/include" },
-          { "from": "../wasm/src/database_codec.c", "to": "share/turbowasm/database-guest/src" }
+          { "from": "../wasm/src/database_codec.c", "to": "share/turbowasm/database-guest/turbodb/src" }
         ]
       }
     },

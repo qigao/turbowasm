@@ -2,7 +2,7 @@
 #define TURBOWASM_TEST_DATABASE_COMPONENT_SQLITE_H
 #include <stdint.h>
 
-/* Explicitly encoded retained Component subset of guest/wit/database.wit.
+/* Explicitly encoded retained Component subset of guest/turbodb/wit/database.wit.
  * run:
  *  - open local; begin/default; insert id17/binary; affected rows=1;
  *    commit and drop; begin; insert id18; rollback and drop.

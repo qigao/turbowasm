@@ -12,8 +12,8 @@
           "name": "compile-imports",
           "tool": "database-guest-cc",
           "inputs": [
-            "$root/guest/src/database_imports.c",
-            "$root/guest/include/turbodb/db.h",
+            "$root/guest/turbodb/src/database_imports.c",
+            "$root/guest/turbodb/include/db.h",
             "$root/wasm/include/database_types.h",
             "$root/wasm/include/database_codec.h"
           ],
@@ -25,7 +25,7 @@
             "-Xclang",
             "experimental-mv",
             "-c",
-            "$root/guest/src/database_imports.c",
+            "$root/guest/turbodb/src/database_imports.c",
             "-o",
             "$builddir/fixtures/database/imports.o"
           ]
@@ -35,7 +35,7 @@
           "tool": "database-guest-cc",
           "inputs": [
             "$root/wasm/src/database_codec.c",
-            "$root/guest/include/turbodb/db.h",
+            "$root/guest/turbodb/include/db.h",
             "$root/wasm/include/database_types.h",
             "$root/wasm/include/database_codec.h"
           ],
@@ -51,15 +51,15 @@
           "name": "compile-requests",
           "tool": "database-guest-cc",
           "inputs": [
-            "$root/guest/src/database_requests.c",
-            "$root/guest/include/turbodb/db.h",
+            "$root/guest/turbodb/src/database_requests.c",
+            "$root/guest/turbodb/include/db.h",
             "$root/wasm/include/database_types.h",
             "$root/wasm/include/database_codec.h"
           ],
           "outputs": ["$builddir/fixtures/database/requests.o"],
           "args": [
             "-c",
-            "$root/guest/src/database_requests.c",
+            "$root/guest/turbodb/src/database_requests.c",
             "-o",
             "$builddir/fixtures/database/requests.o"
           ]
@@ -69,7 +69,7 @@
           "tool": "database-guest-cc",
           "inputs": [
             "$moduledir/fixtures/database_c_guest.c",
-            "$root/guest/include/turbodb/db.h",
+            "$root/guest/turbodb/include/db.h",
             "$root/wasm/include/database_types.h",
             "$root/wasm/include/database_codec.h"
           ],

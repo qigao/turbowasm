@@ -6,7 +6,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$out/wit"
 # Use the actual shipped WIT definitions, not a second fixture interface.
 # Add only a test export world to the copied package.
-cp "$root/guest/wit/database.wit" "$out/wit/database.wit"
+cp "$root/guest/turbodb/wit/database.wit" "$out/wit/database.wit"
 cat >> "$out/wit/database.wit" <<'WIT'
 
 world database-toolchain-client {

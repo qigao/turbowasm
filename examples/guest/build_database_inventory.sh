@@ -7,7 +7,7 @@ clang="$3"
 out="$4"
 example="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$out/wit/deps/clocks"
-cp "$example/../../guest/wit/database.wit" "$out/wit/database.wit"
+cp "$example/../../guest/turbodb/wit/database.wit" "$out/wit/database.wit"
 wasi_clocks_commit=71e486b1b44a49687dbe17d5b979d6da6112c7f2
 wall_clock="$out/wit/deps/clocks/wall-clock.wit"
 curl --fail --location --silent --show-error --output "$wall_clock" \

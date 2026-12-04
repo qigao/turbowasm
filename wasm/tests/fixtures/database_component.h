@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 /* Explicitly encoded Component regression for a retained subset of
- * guest/wit/database.wit. Actual named resource types, cross-interface
+ * guest/turbodb/wit/database.wit. Actual named resource types, cross-interface
  * aliases, canon lower with shared linear memory, canonical drop and lift.
  * Not a wasm-tools-generated fixture. Core run: open("local"), await,
  * take-sql, drop operation, close, await, drop close operation and SQL.
