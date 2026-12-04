@@ -807,7 +807,7 @@ presets use the interpreter. The `conformance` and `core3` presets use
 ### Upstream dependency versions
 
 The locked SDK set uses vcpkg-cache 0.1.9, SaltsBase 0.1.17, CMeta 0.1.15,
-SaltsUtils 0.1.16, SaltsCNet 0.1.29, CHttp 0.2.3 and TurboDB 0.1.12.
+SaltsUtils 0.1.16, SaltsCNet 0.1.29, CHttp 0.2.3 and TurboDB 0.1.13.
 The [restore action](.github/actions/restore-sdk/action.yml) uses the
 shared vcpkg `resolve-release` and `locked` commands and emits the SDK
 root paths. Use those paths together in `.env`. Process environment values

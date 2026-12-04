@@ -263,3 +263,18 @@ tests, 15 guest tests and the runtime and dev installation passed.
 `slate exec web-wasm-example` built with the CMeta 0.1.15 source; Node
 instantiated the resulting module with zero imports and verified reflection
 and typed invocation.
+
+## TurboDB 0.1.13 package imports
+
+The TurboDB release manifest and successful producer run 47243639108 match
+the archives locked for all seven TurboWasm profiles. The archives export
+`tedis` and `turbo_orm` as shared Slate packages. Their metadata uses exact
+Salts and CMeta package versions and keeps the database runtime files with
+their respective packages.
+
+Windows x64 restored the SDKs through `ci/restore-sdk.py`. Published Slate
+0.1.26 passed the full `tests` build, 248 native tests, and the runtime and
+dev installation. The `guest-tests` preset passed its 15 guest tests.
+Slate commit `449a14a` generated the `tests` graph with strict provider
+validation. The installed Tedis, ORM, Salts, DataBind and compiler runtime
+DLLs matched the digests of the SDKs that provide them.

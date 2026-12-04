@@ -18,8 +18,8 @@
           "src"
         ],
         "deps": [
-          "turbodb_orm",
-          "turbodb_redis",
+          "turbo_orm",
+          "tedis",
           "salts"
         ]
       },

@@ -7,7 +7,7 @@ qualification covers the cross-build and SDK installation. [CI matrix](../.githu
 
 The lock identifies Slate 0.1.26, vcpkg-cache 0.1.9, SaltsBase 0.1.17,
 CMeta 0.1.15, SaltsUtils 0.1.16, SaltsCNet 0.1.29, CHttp 0.2.3 and
-TurboDB 0.1.12. The restore action verifies each archive and release
+TurboDB 0.1.13. The restore action verifies each archive and release
 manifest against its SHA-256 and size. It uses the shared vcpkg-cache
 restore helper for installed ports and the Windows LLVM-MinGW compiler.
 [SDK lock](../ci/sdk-lock.json)
@@ -20,13 +20,10 @@ that Slate sees the same source paths as the imported SaltsBase packages.
 MIR uses the selected `mir-jit` vcpkg port.
 [SDK imports](../third_party/module.json)
 
-TurboDB 0.1.12 lists its copied Salts and DataBind runtimes in the ORM and
-Tedis manifests. Combining those manifests with the Salts package imports
-would give Slate duplicate source paths for the same runtime destinations.
-The TurboDB targets expose the two libraries from the locked SDK root
-and resolve their Salts runtimes through the selected packages. They can
-switch to `provider.path` once the TurboDB SDK references its dependencies
-with `install.packageDeps`. To roll back the migration, revert the consumer
+TurboDB supplies the `tedis` and `turbo_orm` package manifests. Those
+manifests declare their Salts and CMeta dependencies by published package
+name and exact version, so Slate stages each shared library from the SDK
+that provides it. To roll back the migration, revert the consumer
 manifests and lock together and use a fresh build directory.
 [TurboDB targets](../third_party/turbodb.json)
 

@@ -269,7 +269,7 @@
           "turbowasm_database_native",
           "turbowasm_database_component",
           "turbowasm_wasi02",
-          "turbodb_orm",
+          "turbo_orm",
           "salts"
         ],
         "defines": {
@@ -342,7 +342,7 @@
           "turbowasm_database_native",
           "turbowasm_database_component",
           "turbowasm_wasi02",
-          "turbodb_orm",
+          "turbo_orm",
           "salts",
           "turbowasm_mir_backend"
         ],
@@ -417,7 +417,7 @@
       "runtimeDeps": ["cnet"],
       "private": {
         "includeDirs": ["../src"],
-        "deps": ["turbowasm_database_native", "turbowasm_database_component", "turbodb_orm", "salts"],
+        "deps": ["turbowasm_database_native", "turbowasm_database_component", "turbo_orm", "salts"],
         "defines": {
           "TW_DB_TEST_COMPONENT": "1"
         }
@@ -455,7 +455,7 @@
         "deps": [
           "turbowasm_database_native",
           "turbowasm_database_component",
-          "turbodb_orm",
+          "turbo_orm",
           "salts",
           "turbowasm_mir_backend"
         ],
@@ -491,7 +491,7 @@
         "deps": [
           "turbowasm_database_native",
           "turbowasm_database_component",
-          "turbodb_orm",
+          "turbo_orm",
           "salts"
         ],
         "defines": {
@@ -547,7 +547,7 @@
         "deps": [
           "turbowasm_database_native",
           "turbowasm_database_component",
-          "turbodb_orm",
+          "turbo_orm",
           "salts",
           "turbowasm_mir_backend"
         ],
