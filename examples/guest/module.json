@@ -77,6 +77,7 @@
             "$root/guest/build_guest.py",
             "$moduledir/clock.c",
             "$moduledir/clock_guest.h",
+            "$root/guest/import.h",
             "$builddir/guest/sdk/single/crt1-reactor.o",
             "$builddir/guest/sdk/single/metallic.a"
           ],
@@ -114,6 +115,7 @@
             "$root/guest/build_guest.py",
             "$moduledir/http.c",
             "$moduledir/http_guest.h",
+            "$root/guest/import.h",
             "$moduledir/http_abi.h",
             "$builddir/guest/sdk/single/crt1-reactor.o",
             "$builddir/guest/sdk/single/metallic.a"

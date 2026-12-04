@@ -4,10 +4,10 @@
       "kind": "header_only",
       "install": {
         "assets": [
-          { "from": "wit/database.wit", "to": "share/turbowasm/database-guest/turbodb/wit" },
-          { "from": "include/turbodb/db.h", "to": "share/turbowasm/database-guest/include/turbodb" },
-          { "from": "src/database_imports.c", "to": "share/turbowasm/database-guest/turbodb/src" },
-          { "from": "src/database_requests.c", "to": "share/turbowasm/database-guest/turbodb/src" },
+          { "from": "turbodb/wit/database.wit", "to": "share/turbowasm/database-guest/turbodb/wit" },
+          { "from": "turbodb/include/turbodb/db.h", "to": "share/turbowasm/database-guest/include/turbodb" },
+          { "from": "turbodb/src/database_imports.c", "to": "share/turbowasm/database-guest/turbodb/src" },
+          { "from": "turbodb/src/database_requests.c", "to": "share/turbowasm/database-guest/turbodb/src" },
           { "from": "../wasm/include/database_types.h", "to": "share/turbowasm/database-guest/include" },
           { "from": "../wasm/include/database_codec.h", "to": "share/turbowasm/database-guest/include" },
           { "from": "../wasm/src/database_codec.c", "to": "share/turbowasm/database-guest/turbodb/src" }
@@ -26,7 +26,7 @@
           "inputs": [
             "module.json",
             "build_guest.py",
-            "include/import.h",
+            "import.h",
             "metallic/include/assert.h",
             "metallic/include/bits/cmathcalls.h",
             "metallic/include/bits/mathcalls.h",
@@ -763,7 +763,7 @@
             "to": "share/turbowasm/guest/include"
           },
           {
-            "from": "include",
+            "from": "import.h",
             "to": "share/turbowasm/guest/include"
           },
           {

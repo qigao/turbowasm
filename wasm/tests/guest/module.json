@@ -248,6 +248,7 @@
             "$root/examples/guest/clock.c",
             "$moduledir/clock_modules.c",
             "$root/examples/guest/clock_guest.h",
+            "$root/guest/import.h",
             "$builddir/guest/sdk/single/crt1-reactor.o",
             "$builddir/guest/sdk/single/metallic.a"
           ],
@@ -293,6 +294,7 @@
             "$moduledir/http_cases.c",
             "$root/examples/guest/http.c",
             "$root/examples/guest/http_guest.h",
+            "$root/guest/import.h",
             "$root/examples/guest/http_abi.h",
             "$builddir/guest/sdk/single/crt1-reactor.o",
             "$builddir/guest/sdk/single/metallic.a"

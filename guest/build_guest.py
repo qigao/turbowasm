@@ -30,7 +30,7 @@ def run(*command):
 def compile_object(clang, source, output, options, *, vendor=False):
     standard = "-std=gnu11" if vendor else "-std=c11"
     run(clang, *TARGET, *SJLJ, "-O2", "-flto", standard,
-        "-I", GUEST / "include", "-I", GUEST / "metallic/include",
+        "-I", GUEST, "-I", GUEST / "include", "-I", GUEST / "metallic/include",
         *options, "-c", source, "-o", output)
 
 

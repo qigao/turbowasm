@@ -117,7 +117,7 @@
       "args": [
         "--target=wasm32-unknown-unknown", "-std=c11", "-ffreestanding",
         "-fno-builtin", "-fno-lto", "-O2",
-        "-I", "$root/guest/include", "-I", "$root/wasm/include"
+        "-I", "$root/guest/turbodb/include", "-I", "$root/wasm/include"
       ]
     },
     "database-guest-link": {

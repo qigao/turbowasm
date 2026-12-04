@@ -4,12 +4,11 @@
 
 The Slate `guests` preset consumes Chttp from `CHTTP_ROOT`, together with the
 SaltsBase, SaltsCNet, CMeta and SaltsUtils SDKs from `.env`. The selected
-Chttp release is 0.1.8. Chttp is Apache-2.0 licensed. Its SDK retains the full license at
+Chttp release is 0.2.3. Chttp is Apache-2.0 licensed. Its SDK retains the full license at
 `share/licenses/Chttp/LICENSE`. No Chttp source is copied into this repository.
 
-The optional `chttp-example` vcpkg feature supplies
-[GmSSL](https://github.com/guanzhi/GmSSL), an Apache-2.0 dependency of the
-installed crypto SDK. Local qualification resolved GmSSL 3.2.0, port revision 9,
+[GmSSL](https://github.com/guanzhi/GmSSL) is an Apache-2.0 dependency of the
+installed SaltsCNet crypto SDK. Local qualification resolved GmSSL 3.2.0, port revision 9,
 through the existing shared vcpkg overlay. Its package retains licensing at
 `share/gmssl/copyright`; modifications belong to that maintained port, not a
 TurboWasm source copy. Distribution of the optional executable must retain the

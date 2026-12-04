@@ -13,7 +13,7 @@
           "tool": "database-guest-cc",
           "inputs": [
             "$root/guest/turbodb/src/database_imports.c",
-            "$root/guest/turbodb/include/db.h",
+            "$root/guest/turbodb/include/turbodb/db.h",
             "$root/wasm/include/database_types.h",
             "$root/wasm/include/database_codec.h"
           ],
@@ -35,7 +35,7 @@
           "tool": "database-guest-cc",
           "inputs": [
             "$root/wasm/src/database_codec.c",
-            "$root/guest/turbodb/include/db.h",
+            "$root/guest/turbodb/include/turbodb/db.h",
             "$root/wasm/include/database_types.h",
             "$root/wasm/include/database_codec.h"
           ],
@@ -52,7 +52,7 @@
           "tool": "database-guest-cc",
           "inputs": [
             "$root/guest/turbodb/src/database_requests.c",
-            "$root/guest/turbodb/include/db.h",
+            "$root/guest/turbodb/include/turbodb/db.h",
             "$root/wasm/include/database_types.h",
             "$root/wasm/include/database_codec.h"
           ],
@@ -69,7 +69,7 @@
           "tool": "database-guest-cc",
           "inputs": [
             "$moduledir/fixtures/database_c_guest.c",
-            "$root/guest/turbodb/include/db.h",
+            "$root/guest/turbodb/include/turbodb/db.h",
             "$root/wasm/include/database_types.h",
             "$root/wasm/include/database_codec.h"
           ],
